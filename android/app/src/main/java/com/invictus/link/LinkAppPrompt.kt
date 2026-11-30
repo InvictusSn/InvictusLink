@@ -3,6 +3,8 @@ package com.invictus.link
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -11,6 +13,7 @@ internal data class LinkPromptCallbacks(
     val onPartial: (String) -> Unit,
     val onResult: (String) -> Unit,
     val onSendingChange: (Boolean) -> Unit,
+    val onActivePrompt: (String?) -> Unit = {},
     val onPromptClear: () -> Unit,
     val onPendingAttachmentsClear: () -> Unit,
     val onLastRoutingNote: (String?) -> Unit,
@@ -44,6 +47,7 @@ internal fun sendLinkPrompt(
     }
     scope.launch {
         callbacks.onSendingChange(true)
+        callbacks.onActivePrompt(trimmed)
         callbacks.onStatus("Sending")
         val watchPublish = promptImpliesLinkPublish(trimmed)
         callbacks.appendWorkflow(
@@ -58,18 +62,25 @@ internal fun sendLinkPrompt(
         try {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val uploadedPaths = attachmentsToSend.mapIndexed { index, attachment ->
-                        callbacks.onStatus(
-                            "Uploading ${attachment.name} (${index + 1}/${attachmentsToSend.size})",
-                        )
-                        uploadAttachment(
-                            context = context,
-                            baseUrl = bridgeBaseUrl,
-                            token = authToken!!,
-                            projectId = projectForTask,
-                            attachment = attachment,
-                        )
+                    if (attachmentsToSend.isNotEmpty()) {
+                        val uploadLabel =
+                            if (attachmentsToSend.size == 1) "Uploading ${attachmentsToSend.first().name}"
+                            else "Uploading ${attachmentsToSend.size} files…"
+                        withContext(Dispatchers.Main) {
+                            callbacks.onStatus(uploadLabel)
+                        }
                     }
+                    val uploadedPaths = attachmentsToSend.map { attachment ->
+                        async {
+                            uploadAttachment(
+                                context = context,
+                                baseUrl = bridgeBaseUrl,
+                                token = authToken!!,
+                                projectId = projectForTask,
+                                attachment = attachment,
+                            )
+                        }
+                    }.awaitAll()
                     createPhoneTask(
                         baseUrl = bridgeBaseUrl,
                         prompt = trimmed,

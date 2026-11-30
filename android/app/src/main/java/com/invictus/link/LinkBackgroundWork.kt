@@ -181,6 +181,10 @@ internal fun savePendingUpdateInfo(context: Context, info: UpdateInfo) {
         .putInt(PREF_PENDING_UPDATE_CODE, info.versionCode)
         .putString(PREF_PENDING_UPDATE_NAME, info.versionName)
         .putString(PREF_PENDING_UPDATE_URL, info.apkUrl)
+        .apply {
+            if (!info.sha256.isNullOrBlank()) putString(PREF_PENDING_UPDATE_SHA256, info.sha256)
+            else remove(PREF_PENDING_UPDATE_SHA256)
+        }
         .apply()
 }
 
@@ -189,8 +193,9 @@ internal fun loadPendingUpdateInfo(context: Context): UpdateInfo? {
     val code = prefs.getInt(PREF_PENDING_UPDATE_CODE, 0)
     val name = prefs.getString(PREF_PENDING_UPDATE_NAME, null)
     val url = prefs.getString(PREF_PENDING_UPDATE_URL, null)
+    val sha256 = prefs.getString(PREF_PENDING_UPDATE_SHA256, null)?.takeIf { it.isNotBlank() }
     if (code <= 0 || name.isNullOrBlank() || url.isNullOrBlank()) return null
-    return UpdateInfo(code, name, url)
+    return UpdateInfo(code, name, url, sha256)
 }
 
 internal fun clearPendingUpdateInfo(context: Context) {
@@ -199,5 +204,6 @@ internal fun clearPendingUpdateInfo(context: Context) {
         .remove(PREF_PENDING_UPDATE_CODE)
         .remove(PREF_PENDING_UPDATE_NAME)
         .remove(PREF_PENDING_UPDATE_URL)
+        .remove(PREF_PENDING_UPDATE_SHA256)
         .apply()
 }

@@ -83,7 +83,7 @@ fun ExportConversationDialog(
                     color = InvictusBrand.White,
                 )
                 Text(
-                    "Save to PC writes into GrokResearch on your Desktop.",
+                    "Save to PC writes Markdown into your configured PC export folder (default: InvictusLinkExports on Desktop).",
                     style = MaterialTheme.typography.bodySmall,
                     color = InvictusBrand.Muted,
                 )
@@ -163,7 +163,7 @@ fun ExportConversationDialog(
                                     colors = CheckboxDefaults.colors(
                                         checkedColor = InvictusBrand.Accent,
                                         uncheckedColor = InvictusBrand.Muted,
-                                        checkmarkColor = InvictusBrand.White,
+                                        checkmarkColor = InvictusBrand.OnAccent,
                                     ),
                                 )
                                 Column(
@@ -208,7 +208,7 @@ fun ExportConversationDialog(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = InvictusBrand.White,
+                                    color = InvictusBrand.OnAccent,
                                 )
                                 Text("Saving…")
                             }

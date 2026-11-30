@@ -6,8 +6,9 @@ import { PORT } from "./bridgeConfig.js";
 export function scheduleBridgeRestartProcess(delayMs = 1200): void {
   const bridgeDir = process.cwd();
   const entry = path.join(bridgeDir, "dist", "index.js");
-  const nodeCmd = process.platform === "win32" ? "node.exe" : "node";
+  const nodeCmd = process.execPath;
   const port = String(PORT);
+  const safeDelayMs = Math.max(100, Math.min(30_000, Math.floor(Number(delayMs) || 1200)));
 
   const script = `
     setTimeout(() => {
@@ -20,7 +21,7 @@ export function scheduleBridgeRestartProcess(delayMs = 1200): void {
         env: { ...process.env, PORT: ${JSON.stringify(port)} },
       });
       child.unref();
-    }, ${delayMs});
+    }, ${safeDelayMs});
   `;
 
   const starter = spawn(nodeCmd, ["-e", script], {

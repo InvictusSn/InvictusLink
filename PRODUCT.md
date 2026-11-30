@@ -1,70 +1,42 @@
-# Invictus Link — Product summary
+# Invictus Link v3.0 — Product Summary
 
 > **Your universe, Your way**
 
-Invictus Link is a **free, open-source Android app** plus a **small PC bridge** that lets you send prompts from your phone to a **Cursor agent running on your own computer**.
-
-Nothing runs on a vendor cloud for the agent itself: your phone talks to **your** bridge over a **private network** (Tailscale, WireGuard, or home LAN). Prompts execute in folders **you** allow-list on your PC.
+Invictus Link is a **free, open-source (MIT), self-hosted AI & coding agent ecosystem** that connects your phone and browser directly to **Cursor**, cloud AI providers (**Grok, Claude, OpenAI, Gemini**), and zero-cost local models (**Ollama, LM Studio**) running on **your own PC**, over **your private VPN** (Tailscale or WireGuard).
 
 ---
 
-## What it is
+## Three Unified Surfaces
 
-| Piece | Role |
-|-------|------|
-| **Invictus Link (Android)** | Compose UI: connect, send prompts, read replies, approve risky actions, check activity |
-| **PC bridge (Node.js)** | HTTP API on your PC; calls Cursor SDK `Agent.prompt()` in allowed project folders |
-| **Private network** | Tailscale, self-hosted WireGuard hub (e.g. Raspberry Pi), or LAN — **your choice** |
-
-```text
-[ Your phone ]  ──VPN or LAN──►  [ Your PC :3003 bridge ]  ──►  Cursor agent
-```
+| Surface | Role |
+| :--- | :--- |
+| **Android App (`android/`)** | Native Kotlin / Jetpack Compose app with Pure Canvas chat, auto-expanding pill composer, bottom-sheet provider switcher, on-device Voice STT/TTS, swipeable Activity tabs, adaptive tablet rail, 1-scan QR pairing, and SHA-256 verified OTA updates (~3.3 MB R8 APK). |
+| **Offline Web Workspace (`web/` → `bridge/public/`)** | Full 100% offline React 19 + Vite 6 + Tailwind v4 desktop workspace served directly by your PC bridge at `http://127.0.0.1:3003` — 3-column layout, live SSE streaming, Provider Studio, `Ctrl+K` Command Palette, Approvals, Rules & `[[Vault]]`, Spending dashboard, and collapsible Bridge Inspector. |
+| **LinkBridge Desktop Companion (`LinkBridge/`)** | Sandboxed Electron Windows app (`Invictus Link.exe`) with a 2-minute 4-step First-Run Setup Wizard, Tailscale auto-detection, 1-scan expiring QR pairing, System Tray controls, live sanitized activity logs, and native Windows approval notifications. |
+| **PC Bridge (`bridge/`)** | Hardened Node.js / Express HTTP & SSE engine executing tasks inside path-jailed workspace folders, managing multi-provider routing, durable memory, spending limits, and approval gates. |
 
 ---
 
-## What it is not
+## Design System & Themes
 
-- Not a hosted SaaS or shared agent server
-- Not tied to Invictus Pulse or Invictus Networks branding (those are optional companion projects in this repository)
-- Not a replacement for the Cursor desktop app — it **remotes** agent work you already run on your PC
-
----
-
-## App features (v2.0)
-
-| Tab | Purpose |
-|-----|---------|
-| **Home** | Session picker; growing prompt composer with attachments + prompt library (templates with `{{variables}}`); streamed markdown replies; history with export to Markdown (PC or share sheet) |
-| **Activity** | Daily digest with stat rings; **cost dashboard** (per-device spend, limits + alerts, local-model & prompt-caching savings); agent log; pending approvals |
-| **Connection** | Bridge URL + QR scan, one-time pairing (biometric), VPN checklist (WireGuard + Tailscale), test connection |
-| **Settings** | **AI Providers** (OpenAI, Claude, xAI/Grok, Gemini, Ollama, LM Studio) with Auto smart routing; **Rules** (persistent instructions — global / per-provider / per-session, optional Obsidian vault references); OTA update check/install; publish new APK from PC; crash diagnostics |
-
-**v2 highlights**
-
-- **Multi-provider + Auto mode** — smart routing: agentic work → Cursor, research → Grok (live web search), quick or private tasks → local models
-- **Rules** — standing instructions injected into every prompt, with cache-safe handling and optional vault note context
-- **Cost tracking** — exact xAI pricing from the live API, per-device spend on shared keys, monthly/daily limits with phone alerts
-- **Grok prompt caching** — append-only threads, sticky cache routing, automatic thread compaction to keep long chats cheap
-- **Prompt library & Markdown export** — reusable templates; take phone research to your PC as clean `.md` files
-
-**Security model**
-
-- Bridge token + biometric pairing; auth fails closed (no token → every request rejected)
-- API keys live only on your PC — the phone sees masked tails
-- HTTP over private network (cleartext on VPN — normal for home lab; do not port-forward the bridge to the public internet)
-- Risky prompts can require phone approval before the agent runs
-- Sanitized, path-jailed uploads and exports; one agent task at a time per bridge instance
+One canonical W3C token source (`design/tokens.json`) generates all 6 WCAG 2.1 AA contrast-verified themes across Android, Web, and Electron:
+- **Invictus Meridian** *(Dark & Light — default)*
+- **Obsidian Command** *(Dark & Light)*
+- **Solstice Atelier** *(Dark & Light)*
 
 ---
 
-## Who it is for
+## Security & Privacy Highlights
 
-- Developers who use **Cursor** and want a phone front-end to their own PC
-- Homelab / privacy-minded users comfortable running a bridge and VPN
-- Other users on a shared WireGuard hub (each person uses **their own** PC bridge URL)
+- Zero cloud middleman — all traffic stays on localhost or your private Tailscale / WireGuard VPN
+- API keys live strictly on your PC (`0o600` atomic writes) — never shipped to mobile
+- Single-use 120s loopback-issued pairing tickets (master `BRIDGE_TOKEN` never crosses IPC or static QR)
+- Fail-closed path jailing, SSRF validation, offline CSP, biometric & manual approval gates, and SHA-256 OTA verification
+
+See [SECURITY.md](SECURITY.md) and [RELEASE_NOTES_3.0.md](RELEASE_NOTES_3.0.md) for full details.
 
 ---
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Free to use, modify, and distribute with attribution. See [ATTRIBUTIONS.md](ATTRIBUTIONS.md) and [NOTICE](NOTICE) if you ship projects based on this code.
+MIT — see [LICENSE](LICENSE). If you ship derivatives, include the license text and credit **Seth Naasko** — see [ATTRIBUTIONS.md](ATTRIBUTIONS.md) and [NOTICE](NOTICE).

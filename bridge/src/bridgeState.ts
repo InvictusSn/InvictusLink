@@ -14,6 +14,8 @@ export type LinkSession = {
   createdAt: number;
   /** When set, session folder is this path (legacy / workspace-root sessions). */
   cwd?: string;
+  /** True only for folders created by POST /api/sessions (safe to delete on session removal). */
+  managed?: boolean;
 };
 
 export type TaskStatus = "queued" | "awaiting_approval" | "running" | "completed" | "error";
@@ -30,6 +32,8 @@ export type TaskRecord = {
   error?: string;
   requiresApproval?: boolean;
   approvedAt?: number;
+  /** Set synchronously when the user stops the task to prevent cancellation/completion races. */
+  cancelled?: boolean;
   providerLabel?: string;
   /** Set when Auto mode picks a provider for this task. */
   routingNote?: string;
@@ -104,6 +108,22 @@ export const AddProviderSchema = z.object({
   model: z.string().min(1).max(120).optional(),
 });
 
+export const UpdateProviderSchema = z
+  .object({
+    label: z.string().min(1).max(60).optional(),
+    apiKey: z.string().min(1).max(500).optional(),
+    baseUrl: z.string().max(300).optional(),
+    model: z.string().max(120).optional(),
+  })
+  .refine(
+    (v) =>
+      v.label !== undefined ||
+      v.apiKey !== undefined ||
+      v.baseUrl !== undefined ||
+      v.model !== undefined,
+    { message: "Provide at least one field to update" },
+  );
+
 export const RoutingModeSchema = z.object({
   mode: z.enum(["manual", "auto"]),
 });
@@ -156,36 +176,79 @@ export function pidExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    // EPERM means the process exists under different privileges.
+    return (err as NodeJS.ErrnoException)?.code === "EPERM";
   }
 }
 
 export function acquireBridgeLock() {
   const thisPid = process.pid;
+  const payload = JSON.stringify(
+    { pid: thisPid, startedAt: new Date().toISOString() },
+    null,
+    2,
+  );
+  const tmpLock = `${LOCK_PATH}.${thisPid}.${Date.now()}.tmp`;
 
   try {
-    const existingRaw = fs.readFileSync(LOCK_PATH, "utf-8");
-    const existing = JSON.parse(existingRaw) as { pid?: number };
-    if (existing.pid && pidExists(existing.pid) && existing.pid !== thisPid) {
-      throw new Error(
-        `Another bridge process is already running (pid=${existing.pid}).`,
-      );
+    fs.writeFileSync(tmpLock, payload, "utf-8");
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        // Atomic link of a fully written file -> LOCK_PATH is never observed empty.
+        fs.linkSync(tmpLock, LOCK_PATH);
+        lockOwnedByThisProcess = true;
+        return;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
+          throw err;
+        }
+        let existingPid: number | undefined;
+        let lockMtimeMs = 0;
+        try {
+          lockMtimeMs = fs.statSync(LOCK_PATH).mtimeMs;
+          const existingRaw = fs.readFileSync(LOCK_PATH, "utf-8");
+          const existing = JSON.parse(existingRaw) as { pid?: number };
+          if (typeof existing.pid === "number") {
+            existingPid = existing.pid;
+          }
+        } catch {
+          // If a brand-new lock is unreadable (<2s old), assume another process owns it.
+          if (lockMtimeMs > 0 && Date.now() - lockMtimeMs < 2000) {
+            throw new Error("Another bridge process is currently starting.");
+          }
+        }
+        if (existingPid && existingPid !== thisPid && pidExists(existingPid)) {
+          throw new Error(
+            `Another bridge process is already running (pid=${existingPid}).`,
+          );
+        }
+        // Atomically claim stale lock via unique rename so two racers cannot unlink each other's fresh lock.
+        const staleClaim = `${LOCK_PATH}.stale.${thisPid}.${Date.now()}`;
+        try {
+          fs.renameSync(LOCK_PATH, staleClaim);
+          try {
+            fs.unlinkSync(staleClaim);
+          } catch {
+            // best-effort cleanup
+          }
+        } catch (renameErr) {
+          if ((renameErr as NodeJS.ErrnoException)?.code !== "ENOENT") {
+            throw renameErr;
+          }
+        }
+      }
     }
-    // stale lock or same pid; overwrite.
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
-      // parse errors or other read errors shouldn't block startup permanently;
-      // overwrite with a fresh lock below.
+
+    throw new Error("Could not acquire bridge lock after retries.");
+  } finally {
+    try {
+      fs.unlinkSync(tmpLock);
+    } catch {
+      // already removed or never created
     }
   }
-
-  fs.writeFileSync(
-    LOCK_PATH,
-    JSON.stringify({ pid: thisPid, startedAt: new Date().toISOString() }, null, 2),
-    "utf-8",
-  );
-  lockOwnedByThisProcess = true;
 }
 
 export function releaseBridgeLock() {
@@ -202,6 +265,23 @@ export function releaseBridgeLock() {
   lockOwnedByThisProcess = false;
 }
 
+const MAX_RETAINED_TERMINAL_TASKS = 200;
+
+export function pruneOldTasks() {
+  const terminal: TaskRecord[] = [];
+  for (const t of tasks.values()) {
+    if (t.status === "completed" || t.status === "error") {
+      terminal.push(t);
+    }
+  }
+  if (terminal.length <= MAX_RETAINED_TERMINAL_TASKS) return;
+  terminal.sort((a, b) => a.updatedAt - b.updatedAt);
+  const toDrop = terminal.length - MAX_RETAINED_TERMINAL_TASKS;
+  for (let i = 0; i < toDrop; i++) {
+    tasks.delete(terminal[i]!.taskId);
+  }
+}
+
 export function hasInFlightTask(): boolean {
   for (const t of tasks.values()) {
     if (t.status === "queued" || t.status === "awaiting_approval" || t.status === "running") return true;
@@ -216,12 +296,21 @@ export function appendBuildLog(chunk: string) {
   buildJob.lastOutput = next.slice(-16 * 1024);
 }
 
+function localDayString(date = new Date()): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function entryLocalDay(timestamp: string): string {
+  const parsed = Date.parse(timestamp);
+  if (!Number.isFinite(parsed)) return timestamp.slice(0, 10);
+  return localDayString(new Date(parsed));
+}
+
 export function buildTodayDigest(): DigestResponse {
-  const nowDate = new Date();
-  const yyyy = nowDate.getFullYear();
-  const mm = String(nowDate.getMonth() + 1).padStart(2, "0");
-  const dd = String(nowDate.getDate()).padStart(2, "0");
-  const dayPrefix = `${yyyy}-${mm}-${dd}`;
+  const dayPrefix = localDayString();
 
   let totalRuns = 0;
   let successCount = 0;
@@ -236,7 +325,7 @@ export function buildTodayDigest(): DigestResponse {
     for (const line of lines) {
       try {
         const entry = JSON.parse(line) as { timestamp?: string; event?: string };
-        if (!entry.timestamp?.startsWith(dayPrefix)) continue;
+        if (!entry.timestamp || entryLocalDay(entry.timestamp) !== dayPrefix) continue;
         if (entry.event === "task_completed") {
           totalRuns += 1;
           successCount += 1;

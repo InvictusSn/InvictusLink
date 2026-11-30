@@ -11,9 +11,12 @@
  */
 
 import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getXaiFrontierModel, getXaiRates } from "./xaiPricing.js";
+import { sseDataLines } from "./sseUtils.js";
 
 export type ProviderType =
   | "cursor"
@@ -58,6 +61,8 @@ type ProviderStore = {
   /** Restored when Auto mode is turned off. */
   lastManualProviderId?: string;
   routingMode?: RoutingMode;
+  /** When true, Add Provider may LAN-scan for Ollama / LM Studio. Off by default. */
+  lanDiscoverEnabled?: boolean;
   providers: ProviderRecord[];
 };
 
@@ -140,7 +145,18 @@ function loadStore(): ProviderStore {
 
 function saveStore(store: ProviderStore) {
   fs.mkdirSync(path.dirname(PROVIDERS_STORE_PATH), { recursive: true });
-  fs.writeFileSync(PROVIDERS_STORE_PATH, JSON.stringify(store, null, 2), "utf-8");
+  const tmpPath = `${PROVIDERS_STORE_PATH}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), { encoding: "utf-8", mode: 0o600 });
+    fs.renameSync(tmpPath, PROVIDERS_STORE_PATH);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
 }
 
 /** Built-in provider synthesized from .env — always present when the key is set. */
@@ -173,6 +189,17 @@ export function getActiveProvider(): ProviderRecord | undefined {
 export function getRoutingMode(): RoutingMode {
   const store = loadStore();
   return store.routingMode === "auto" ? "auto" : "manual";
+}
+
+export function getLanDiscoverEnabled(): boolean {
+  return loadStore().lanDiscoverEnabled === true;
+}
+
+export function setLanDiscoverEnabled(enabled: boolean): boolean {
+  const store = loadStore();
+  store.lanDiscoverEnabled = Boolean(enabled);
+  saveStore(store);
+  return store.lanDiscoverEnabled;
 }
 
 export function setRoutingMode(mode: RoutingMode): RoutingMode {
@@ -308,6 +335,7 @@ export function toPublic(rec: ProviderRecord, activeId?: string): ProviderPublic
 export function listProvidersPublic(): {
   activeProviderId: string;
   routingMode: RoutingMode;
+  lanDiscoverEnabled: boolean;
   providers: ProviderPublic[];
 } {
   const all = listProviderRecords();
@@ -317,8 +345,137 @@ export function listProvidersPublic(): {
   return {
     activeProviderId: active?.id ?? "",
     routingMode,
+    lanDiscoverEnabled: getLanDiscoverEnabled(),
     providers: all.map((p) => toPublic(p, activeIdForDisplay)),
   };
+}
+
+const FIXED_CLOUD_PROVIDER_TYPES = new Set<ProviderType>([
+  "cursor",
+  "openai",
+  "anthropic",
+  "xai",
+  "google",
+]);
+
+function normalizeHostToken(hostname: string): string {
+  return hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+}
+
+/** Decode ::ffff:a.b.c.d or Node URL-normalized ::ffff:XXXX:YYYY into dotted IPv4. */
+function extractMappedIpv4(h: string): string | null {
+  const dotted = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(h);
+  if (dotted && net.isIPv4(dotted[1]!)) return dotted[1]!;
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
+  if (hex) {
+    const hi = parseInt(hex[1]!, 16);
+    const lo = parseInt(hex[2]!, 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return null;
+}
+
+function isIpv4LinkLocal(ip: string): boolean {
+  return ip.startsWith("169.254.");
+}
+
+function isIpv4PrivateOrLocal(ip: string): boolean {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = parts as [number, number, number, number];
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale
+  return false;
+}
+
+export function isLinkLocalHost(hostname: string): boolean {
+  const h = normalizeHostToken(hostname);
+  if (!h) return true;
+  if (isIpv4LinkLocal(h)) return true;
+  const mapped = extractMappedIpv4(h);
+  if (mapped && isIpv4LinkLocal(mapped)) return true;
+  // IPv6 link-local fe80::/10 (fe80..febf)
+  if (net.isIPv6(h) && /^fe[89ab][0-9a-f]:/i.test(h)) return true;
+  return false;
+}
+
+function isBridgeSelfHost(hostname: string): boolean {
+  const h = normalizeHostToken(hostname);
+  if (!h) return true;
+  if (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h === "::1" ||
+    h === "::" ||
+    h === "0.0.0.0" ||
+    h.startsWith("127.")
+  ) {
+    return true;
+  }
+  const mapped = extractMappedIpv4(h);
+  if (mapped && (mapped.startsWith("127.") || mapped === "0.0.0.0")) return true;
+  // Also block the bridge's own LAN/VPN interface IPs on the bridge port.
+  const nets = os.networkInterfaces();
+  for (const infos of Object.values(nets)) {
+    for (const info of infos ?? []) {
+      const addr = info?.address?.toLowerCase();
+      if (!addr) continue;
+      if (h === addr || (mapped && mapped === addr)) return true;
+    }
+  }
+  return false;
+}
+
+/** True for loopback, RFC1918, CGNAT, link-local, ULA, or mapped IPv4 private addresses. */
+export function isPrivateOrLocalAddress(hostname: string): boolean {
+  const h = normalizeHostToken(hostname);
+  if (!h) return true;
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "::") return true;
+  if (net.isIPv4(h)) return isIpv4PrivateOrLocal(h);
+  const mapped = extractMappedIpv4(h);
+  if (mapped) return isIpv4PrivateOrLocal(mapped);
+  if (net.isIPv6(h)) {
+    // Link-local fe80::/10 or Unique Local fc00::/7
+    if (/^fe[89ab][0-9a-f]:/i.test(h)) return true;
+    if (/^f[cd][0-9a-f]{2}:/i.test(h)) return true;
+  }
+  return false;
+}
+
+/**
+ * Validate user-supplied provider baseUrl against SSRF & malformed URLs.
+ * Fixed cloud providers cannot override their official API host.
+ */
+export function validateProviderBaseUrl(rawUrl: string, type: ProviderType): string {
+  if (FIXED_CLOUD_PROVIDER_TYPES.has(type)) {
+    throw new Error(`${PROVIDER_META[type].label} uses its fixed official endpoint and does not accept a custom base URL`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error("Invalid provider base URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Provider base URL must use http:// or https://");
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("Provider base URL must not contain credentials, query params, or fragments");
+  }
+  if (isLinkLocalHost(parsed.hostname)) {
+    throw new Error("Link-local addresses are not allowed for provider base URLs");
+  }
+  const bridgePort = String(Number(process.env.PORT ?? 3003));
+  const targetPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  if (isBridgeSelfHost(parsed.hostname) && targetPort === bridgePort) {
+    throw new Error("Provider base URL cannot point to the bridge's own port");
+  }
+  return parsed.toString().replace(/\/$/, "");
 }
 
 export function addProvider(input: {
@@ -336,13 +493,17 @@ export function addProvider(input: {
   if (input.type === "custom" && !input.baseUrl?.trim()) {
     throw new Error("Custom providers require a base URL");
   }
+  let sanitizedBaseUrl: string | undefined;
+  if (input.baseUrl?.trim()) {
+    sanitizedBaseUrl = validateProviderBaseUrl(input.baseUrl, input.type);
+  }
   const store = loadStore();
   const rec: ProviderRecord = {
     id: `prov_${randomUUID().slice(0, 8)}`,
     type: input.type,
     label: input.label?.trim() || meta.label,
     apiKey: input.apiKey?.trim() || undefined,
-    baseUrl: input.baseUrl?.trim() || undefined,
+    baseUrl: sanitizedBaseUrl,
     model: input.model?.trim() || undefined,
     createdAt: Date.now(),
   };
@@ -351,6 +512,51 @@ export function addProvider(input: {
   if (!store.activeProviderId && !envCursorRecord()) {
     store.activeProviderId = rec.id;
   }
+  saveStore(store);
+  return rec;
+}
+
+export function updateProvider(
+  id: string,
+  patch: {
+    label?: string;
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+  },
+): ProviderRecord {
+  if (id === ENV_CURSOR_ID) {
+    throw new Error("The built-in Cursor provider comes from .env on the PC and can't be edited here");
+  }
+  const store = loadStore();
+  const rec = store.providers.find((p) => p.id === id);
+  if (!rec) throw new Error("Provider not found");
+
+  if (patch.baseUrl !== undefined) {
+    const trimmedUrl = patch.baseUrl.trim();
+    if (!trimmedUrl) {
+      if (rec.type === "custom") {
+        throw new Error("Custom providers require a base URL");
+      }
+      rec.baseUrl = undefined;
+    } else {
+      rec.baseUrl = validateProviderBaseUrl(trimmedUrl, rec.type);
+    }
+  }
+  if (patch.label !== undefined) {
+    const trimmedLabel = patch.label.trim();
+    if (!trimmedLabel) throw new Error("Provider label cannot be blank");
+    rec.label = trimmedLabel;
+  }
+  if (patch.model !== undefined) {
+    rec.model = patch.model.trim() || undefined;
+  }
+  if (patch.apiKey !== undefined) {
+    const trimmedKey = patch.apiKey.trim();
+    if (!trimmedKey) throw new Error("API key cannot be blank");
+    rec.apiKey = trimmedKey;
+  }
+
   saveStore(store);
   return rec;
 }
@@ -393,8 +599,9 @@ function resolveBaseUrl(rec: ProviderRecord): string {
     case "anthropic":
       return "https://api.anthropic.com/v1";
     default: {
-      const base = (rec.baseUrl || meta.defaultBaseUrl || "").replace(/\/$/, "");
-      if (!base) throw new Error("Provider has no base URL configured");
+      const raw = (rec.baseUrl || meta.defaultBaseUrl || "").trim();
+      if (!raw) throw new Error("Provider has no base URL configured");
+      const base = validateProviderBaseUrl(raw, rec.type);
       // Local OpenAI-compatible servers expose /v1.
       return base.endsWith("/v1") ? base : `${base}/v1`;
     }
@@ -498,7 +705,7 @@ async function fetchWithTimeout(
   const controller = new AbortController();
   const handle = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...rest, signal: controller.signal });
+    return await fetch(url, { redirect: "error", ...rest, signal: controller.signal });
   } finally {
     clearTimeout(handle);
   }
@@ -517,7 +724,7 @@ export async function runChatCompletion(
   options: ChatCompletionOptions = {},
 ): Promise<ChatCompletionResult> {
   if (rec.type === "anthropic") {
-    return runAnthropicStream(rec, systemPrompt, userPrompt, onDelta, signal);
+    return runAnthropicStream(rec, systemPrompt, userPrompt, onDelta, signal, options);
   }
   if (rec.type === "xai") {
     const { runXaiResponsesStream } = await import("./xaiResponses.js");
@@ -550,15 +757,41 @@ async function runOpenAiCompatibleStream(
       { role: "user" as const, content: userPrompt },
     ];
 
+  // Multimodal user turn for OpenAI-compat vision (OpenAI, Gemini proxy, Ollama, LM Studio).
+  let finalMessages: Array<Record<string, unknown>> = messages as Array<Record<string, unknown>>;
+  if (options.images && options.images.length > 0 && finalMessages.length > 0) {
+    const lastIdx = finalMessages.length - 1;
+    const last = finalMessages[lastIdx] as { role?: string; content?: unknown };
+    if (last.role === "user" && typeof last.content === "string") {
+      finalMessages = [
+        ...finalMessages.slice(0, lastIdx),
+        {
+          role: "user",
+          content: [
+            { type: "text", text: last.content },
+            ...options.images.map((img) => ({
+              type: "image_url",
+              image_url: {
+                url: img.dataUrl,
+                detail: img.detail ?? "auto",
+              },
+            })),
+          ],
+        },
+      ];
+    }
+  }
+
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",
     headers,
     signal,
+    redirect: "error",
     body: JSON.stringify({
       model: resolveModel(rec),
       stream: true,
       stream_options: { include_usage: true },
-      messages,
+      messages: finalMessages,
     }),
   });
   if (!res.ok || !res.body) {
@@ -614,10 +847,42 @@ async function runAnthropicStream(
   userPrompt: string,
   onDelta: (fullText: string) => void,
   signal: AbortSignal,
+  options: ChatCompletionOptions = {},
 ): Promise<ChatCompletionResult> {
+  const effectiveSystem =
+    options.messages?.find((m) => m.role === "system")?.content ?? systemPrompt;
+  const rawTurns = (
+    options.messages?.filter((m) => m.role !== "system") ?? [
+      { role: "user" as const, content: userPrompt },
+    ]
+  ) as Array<{ role: "user" | "assistant"; content: string }>;
+
+  const anthropicMessages: Array<{ role: "user" | "assistant"; content: unknown }> = rawTurns.map(
+    (m, idx) => {
+      const isLastUser =
+        m.role === "user" && idx === rawTurns.length - 1 && (options.images?.length ?? 0) > 0;
+      if (!isLastUser) return { role: m.role, content: m.content };
+      const blocks: Array<Record<string, unknown>> = [{ type: "text", text: m.content }];
+      for (const img of options.images ?? []) {
+        const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(img.dataUrl);
+        if (!match) continue;
+        blocks.push({
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: match[1],
+            data: match[2],
+          },
+        });
+      }
+      return { role: "user", content: blocks };
+    },
+  );
+
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     signal,
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       "x-api-key": rec.apiKey ?? "",
@@ -627,8 +892,8 @@ async function runAnthropicStream(
       model: resolveModel(rec),
       max_tokens: 4096,
       stream: true,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userPrompt }],
+      system: effectiveSystem,
+      messages: anthropicMessages,
     }),
   });
   if (!res.ok || !res.body) {
@@ -681,32 +946,4 @@ async function runAnthropicStream(
         }
       : undefined;
   return { text: full, usage };
-}
-
-/** Parse an SSE byte stream into the payloads of `data:` lines. */
-async function* sseDataLines(
-  body: ReadableStream<Uint8Array>,
-  signal: AbortSignal,
-): AsyncGenerator<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    while (true) {
-      if (signal.aborted) throw new Error("aborted");
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let newlineIndex: number;
-      while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, newlineIndex).trim();
-        buffer = buffer.slice(newlineIndex + 1);
-        if (line.startsWith("data:")) {
-          yield line.slice("data:".length).trim();
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
 }

@@ -20,13 +20,12 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "Firewall rule already exists: $ruleName"
 }
 
-$wgProfile = Get-NetConnectionProfile -InterfaceAlias -like "WireGuard*" -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-if ($wgProfile -and $wgProfile.NetworkCategory -ne "Private") {
-    Set-NetConnectionProfile -InterfaceIndex $wgProfile.InterfaceIndex -NetworkCategory Private
-    Write-Host "Set WireGuard tunnel network profile to Private (was Public)."
-} elseif ($wgProfile) {
-    Write-Host "WireGuard tunnel is already Private."
+$wg = Get-NetConnectionProfile -InterfaceAlias "invictus-pc" -ErrorAction SilentlyContinue
+if ($wg -and $wg.NetworkCategory -ne "Private") {
+    Set-NetConnectionProfile -InterfaceAlias "invictus-pc" -NetworkCategory Private
+    Write-Host "Set invictus-pc network profile to Private (was Public)."
+} elseif ($wg) {
+    Write-Host "invictus-pc is already Private."
 }
 
-Write-Host "Done. With WireGuard on, phone should reach http://<your-pc-vpn-ip>:3003/health"
+Write-Host "Done. Phone should reach http://10.66.66.21:3003/health with WireGuard on."

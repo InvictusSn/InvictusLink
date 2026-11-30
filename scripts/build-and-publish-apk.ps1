@@ -1,7 +1,9 @@
 param(
-    [string]$ProjectRoot = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),
-    [string]$BaseUrl = "http://<your-pc-vpn-ip>:3003",
-    [switch]$AutoBump
+    [string]$ProjectRoot = (Split-Path $PSScriptRoot -Parent),
+    [string]$BaseUrl = "http://10.66.66.21:3003",
+    [string]$BridgeDownloadDir = "",
+    [switch]$AutoBump,
+    [switch]$Clean
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,7 +13,10 @@ $appBuildDir = Join-Path $androidDir "app\build"
 $localAppBuildDir = Join-Path (
     [Environment]::GetFolderPath("LocalApplicationData")
 ) "InvictusLinkBuild\android-app"
-$bridgeDownloadDir = Join-Path $ProjectRoot "bridge\public\download"
+if (-not $BridgeDownloadDir) {
+    $BridgeDownloadDir = Join-Path $ProjectRoot "bridge\public\download"
+}
+$bridgeDownloadDir = $BridgeDownloadDir
 $apkSource = Join-Path $androidDir "app\build\outputs\apk\release\app-release.apk"
 $apkSourceLocal = Join-Path $localAppBuildDir "outputs\apk\release\app-release.apk"
 $apkTarget = Join-Path $bridgeDownloadDir "InvictusLink.apk"
@@ -66,20 +71,24 @@ if ($AutoBump) {
 }
 
 try {
-    # Remove stale intermediates that sometimes break dex snapshotting on synced folders.
-    if (Test-Path $appBuildDir) {
-        Remove-Item -Recurse -Force $appBuildDir -ErrorAction SilentlyContinue
-    }
-    if (Test-Path $localAppBuildDir) {
-        Remove-Item -Recurse -Force $localAppBuildDir -ErrorAction SilentlyContinue
+    # Only wipe intermediates / run Gradle clean when -Clean is explicitly requested.
+    # Keeping incremental build caches in %LOCALAPPDATA% makes routine publishes much faster.
+    if ($Clean) {
+        if (Test-Path $appBuildDir) {
+            Remove-Item -Recurse -Force $appBuildDir -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $localAppBuildDir) {
+            Remove-Item -Recurse -Force $localAppBuildDir -ErrorAction SilentlyContinue
+        }
     }
 
     Push-Location $androidDir
     try {
-        Write-Host "Building release APK (debug-signed for in-place updates)..."
+        $gradleTasks = if ($Clean) { "clean assembleRelease" } else { "assembleRelease" }
+        Write-Host "Building release APK ($gradleTasks)..."
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $gradlew
-        $psi.Arguments = "clean assembleRelease"
+        $psi.Arguments = $gradleTasks
         $psi.WorkingDirectory = $androidDir
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
@@ -127,11 +136,13 @@ if (-not $versionCodeMatch.Success -or -not $versionNameMatch.Success) {
 $versionCode = [int]$versionCodeMatch.Groups[1].Value
 $versionName = $versionNameMatch.Groups[1].Value
 $apkUrl = "$($BaseUrl.TrimEnd('/'))/download/InvictusLink.apk"
+$apkSha256 = (Get-FileHash -Algorithm SHA256 -Path $apkTarget).Hash.ToLowerInvariant()
 
 $latest = @{
     versionCode = $versionCode
     versionName = $versionName
     apkUrl = $apkUrl
+    sha256 = $apkSha256
 }
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
@@ -142,6 +153,7 @@ Write-Host ""
 Write-Host "Done."
 Write-Host "APK: $($apkInfo.FullName)"
 Write-Host "Size: $($apkInfo.Length) bytes"
+Write-Host "SHA-256: $apkSha256"
 Write-Host "Manifest: $latestJsonPath"
 Write-Host "Update feed: $($BaseUrl.TrimEnd('/'))/download/latest.json"
 Write-Host "Phone flow: Open app -> Check for Update -> Install Update"

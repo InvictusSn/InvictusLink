@@ -36,7 +36,9 @@ internal fun stopActiveLinkPrompt(
             response = response,
             ok = false,
         )
-        suppressCompletionNotificationsForTask(context, bridgeBaseUrl, authToken, taskId)
+        withContext(Dispatchers.IO) {
+            suppressCompletionNotificationsForTask(context, bridgeBaseUrl, authToken, taskId)
+        }
         clearActivePhoneTask(context)
         callbacks.onStopped(active.prompt, response)
     }

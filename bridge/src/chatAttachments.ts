@@ -5,9 +5,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isStrictlyInsideRoot } from "./bridgeProjects.js";
 
 const IMAGE_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
 const MAX_IMAGE_BYTES = 18 * 1024 * 1024; // stay under xAI's ~20 MiB limit
+const MAX_TOTAL_IMAGE_BYTES = 30 * 1024 * 1024; // combined cap per prompt
 
 export type ChatImageAttachment = {
   relativePath: string;
@@ -40,31 +42,54 @@ function mimeForExt(ext: string): string | null {
   }
 }
 
-/** Load image attachments from the project folder as base64 data URLs. */
+/** Load image attachments strictly from the project's attachments/ folder as base64 data URLs. */
 export function loadChatImageAttachments(
   projectCwd: string,
   relativePaths: string[],
 ): ChatImageAttachment[] {
   const out: ChatImageAttachment[] = [];
+  let totalBytes = 0;
+  let realAttachmentsRoot: string;
+  try {
+    const realProjectRoot = fs.realpathSync(projectCwd);
+    const expectedAttach = path.join(realProjectRoot, "attachments");
+    const attachmentsDir = path.resolve(projectCwd, "attachments");
+    if (!fs.existsSync(attachmentsDir)) return out;
+    realAttachmentsRoot = fs.realpathSync(attachmentsDir);
+    const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+    if (norm(realAttachmentsRoot) !== norm(expectedAttach)) return out;
+  } catch {
+    return out;
+  }
+
   for (const relativePath of relativePaths) {
+    if (!relativePath || relativePath.includes("\0") || path.isAbsolute(relativePath)) continue;
     const ext = path.extname(relativePath).toLowerCase();
     const mime = mimeForExt(ext);
     if (!mime || !IMAGE_EXT.has(ext)) continue;
 
     const absolute = path.resolve(projectCwd, relativePath);
-    const root = path.resolve(projectCwd);
-    if (!absolute.startsWith(root + path.sep) && absolute !== root) continue;
-    if (!fs.existsSync(absolute)) continue;
+    if (!isStrictlyInsideRoot(absolute, realAttachmentsRoot)) continue;
+    try {
+      if (fs.lstatSync(absolute).isSymbolicLink()) continue;
+      const realAbs = fs.realpathSync(absolute);
+      if (!isStrictlyInsideRoot(realAbs, realAttachmentsRoot)) continue;
+      const realExt = path.extname(realAbs).toLowerCase();
+      if (!IMAGE_EXT.has(realExt)) continue;
+      const stat = fs.statSync(realAbs);
+      if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_IMAGE_BYTES) continue;
+      if (totalBytes + stat.size > MAX_TOTAL_IMAGE_BYTES) continue;
 
-    const stat = fs.statSync(absolute);
-    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_IMAGE_BYTES) continue;
-
-    const bytes = fs.readFileSync(absolute);
-    out.push({
-      relativePath,
-      mimeType: mime,
-      dataUrl: `data:${mime};base64,${bytes.toString("base64")}`,
-    });
+      const bytes = fs.readFileSync(realAbs);
+      totalBytes += bytes.length;
+      out.push({
+        relativePath,
+        mimeType: mime,
+        dataUrl: `data:${mime};base64,${bytes.toString("base64")}`,
+      });
+    } catch {
+      continue;
+    }
   }
   return out;
 }

@@ -23,17 +23,17 @@
          launching the system camera intent without the grant throws a
          SecurityException (the source of past camera crashes). -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-
-
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- Required on Android 11+ to detect Tailscale is installed. -->
-
     <queries>
-
         <package android:name="com.tailscale.ipn" />
-
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
 

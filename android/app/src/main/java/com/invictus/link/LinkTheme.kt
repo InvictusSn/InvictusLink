@@ -1,5 +1,6 @@
 package com.invictus.link
 
+import android.app.Activity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Build
@@ -16,29 +17,57 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsControllerCompat
 
 object InvictusBrand {
-    val NavyDeep = Color(0xFF08090A)
-    val Navy = Color(0xFF0B0B1E)
-    val NavySurface = Color(0xFF12122A)
-    val NavyElevated = Color(0xFF1A1A32)
-    val White = Color(0xFFE8EAED)
-    val Muted = Color(0xFF9BA3B5)
-    val Accent = Color(0xFF5B6EE8)
-    val Success = Color(0xFF4ADE80)
-    val Warning = Color(0xFFFBBF24)
-    val Error = Color(0xFFF87171)
-    val Hairline = Color(0x14FFFFFF)
-    val HairlineStrong = Color(0x24FFFFFF)
-    val Outline = Color(0xFF2A2A40)
+    internal var activePalette by mutableStateOf(InvictusMeridianDark)
+
+    // Semantic tokens backed by generated InvictusTokens.kt
+    val Canvas: Color get() = activePalette.canvas
+    val Sidebar: Color get() = activePalette.sidebar
+    val Surface: Color get() = activePalette.card
+    val Elevated: Color get() = activePalette.elevated
+    val TextPrimary: Color get() = activePalette.textPrimary
+    val TextSecondary: Color get() = activePalette.textSecondary
+    val TextTertiary: Color get() = activePalette.textTertiary
+    val Accent: Color get() = activePalette.accentPrimary
+    val OnAccent: Color get() = activePalette.accentOnPrimary
+    val AccentSecondary: Color get() = activePalette.accentSecondary
+    val Success: Color get() = activePalette.statusSuccess
+    val Warning: Color get() = activePalette.statusWarning
+    val Error: Color get() = activePalette.statusDanger
+    val BorderSubtle: Color get() = activePalette.borderSubtle
+    val BorderStrong: Color get() = activePalette.borderStrong
+    val IsDark: Boolean get() = activePalette.isDark
+    val CardRadiusDp: Int get() = activePalette.cardRadiusDp
+    val ControlRadiusDp: Int get() = activePalette.controlRadiusDp
+
+    // Backward-compatible delegating getters across existing screens
+    val NavyDeep: Color get() = Canvas
+    val Navy: Color get() = Canvas
+    val NavySurface: Color get() = Surface
+    val NavyElevated: Color get() = Elevated
+    val White: Color get() = TextPrimary
+    val Muted: Color get() = TextSecondary
+    val Hairline: Color get() = BorderSubtle
+    val HairlineStrong: Color get() = BorderStrong
+    val Outline: Color get() = BorderStrong
 }
 
 val InvictusFontFamily = FontFamily(
@@ -49,23 +78,44 @@ val InvictusFontFamily = FontFamily(
 )
 
 @Composable
-fun invictusColorScheme() = darkColorScheme(
-    primary = InvictusBrand.Accent,
-    onPrimary = InvictusBrand.White,
-    primaryContainer = InvictusBrand.NavyElevated,
-    onPrimaryContainer = InvictusBrand.White,
-    secondary = InvictusBrand.Muted,
-    onSecondary = InvictusBrand.Navy,
-    background = InvictusBrand.Navy,
-    onBackground = InvictusBrand.White,
-    surface = InvictusBrand.NavySurface,
-    onSurface = InvictusBrand.White,
-    surfaceVariant = InvictusBrand.NavyElevated,
-    onSurfaceVariant = InvictusBrand.Muted,
-    error = InvictusBrand.Error,
-    onError = InvictusBrand.Navy,
-    outline = InvictusBrand.Outline,
-)
+fun invictusColorScheme(palette: InvictusPalette = InvictusBrand.activePalette) =
+    if (palette.isDark) {
+        darkColorScheme(
+            primary = palette.accentPrimary,
+            onPrimary = palette.accentOnPrimary,
+            primaryContainer = palette.elevated,
+            onPrimaryContainer = palette.textPrimary,
+            secondary = palette.accentSecondary,
+            onSecondary = palette.canvas,
+            background = palette.canvas,
+            onBackground = palette.textPrimary,
+            surface = palette.card,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.elevated,
+            onSurfaceVariant = palette.textSecondary,
+            error = palette.statusDanger,
+            onError = palette.canvas,
+            outline = palette.borderStrong,
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.accentPrimary,
+            onPrimary = palette.accentOnPrimary,
+            primaryContainer = palette.elevated,
+            onPrimaryContainer = palette.textPrimary,
+            secondary = palette.accentSecondary,
+            onSecondary = Color.White,
+            background = palette.canvas,
+            onBackground = palette.textPrimary,
+            surface = palette.card,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.elevated,
+            onSurfaceVariant = palette.textSecondary,
+            error = palette.statusDanger,
+            onError = Color.White,
+            outline = palette.borderStrong,
+        )
+    }
 
 val InvictusTypography = Typography(
     headlineLarge = TextStyle(
@@ -136,7 +186,7 @@ val InvictusTypography = Typography(
 enum class BottomTab(val label: String, val selectedIcon: ImageVector, val icon: ImageVector) {
     Home("Home", Icons.Filled.Home, Icons.Outlined.Home),
     Activity("Activity", Icons.Filled.Assessment, Icons.Outlined.Assessment),
-    Connection("Connection", Icons.Filled.Link, Icons.Outlined.Link),
+    Connection("Link", Icons.Filled.Link, Icons.Outlined.Link),
     Settings("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
 
@@ -148,22 +198,47 @@ object LinkIcons {
 @Composable
 fun invictusButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
     containerColor = InvictusBrand.Accent,
-    contentColor = InvictusBrand.White,
+    contentColor = InvictusBrand.OnAccent,
     disabledContainerColor = InvictusBrand.Accent.copy(alpha = 0.4f),
-    disabledContentColor = InvictusBrand.White.copy(alpha = 0.6f),
+    disabledContentColor = InvictusBrand.OnAccent.copy(alpha = 0.7f),
 )
 
 @Composable
 fun invictusOutlinedButtonColors(): ButtonColors = ButtonDefaults.outlinedButtonColors(
-    contentColor = InvictusBrand.White,
-    disabledContentColor = InvictusBrand.Muted,
+    contentColor = InvictusBrand.TextPrimary,
+    disabledContentColor = InvictusBrand.TextTertiary,
 )
 
 @Composable
-fun InvictusTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = invictusColorScheme(),
-        typography = InvictusTypography,
-        content = content,
-    )
+fun InvictusTheme(
+    paletteId: InvictusPaletteId = InvictusPaletteId.Meridian,
+    themeMode: InvictusThemeMode = InvictusThemeMode.Dark,
+    content: @Composable () -> Unit,
+) {
+    val palette = resolveInvictusPalette(paletteId, themeMode)
+    InvictusBrand.activePalette = palette
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = Color.Transparent.toArgb()
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = palette.sidebar.toArgb()
+                val controller = WindowInsetsControllerCompat(window, view)
+                controller.isAppearanceLightStatusBars = !palette.isDark
+                controller.isAppearanceLightNavigationBars = !palette.isDark
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalInvictusPalette provides palette) {
+        MaterialTheme(
+            colorScheme = invictusColorScheme(palette),
+            typography = InvictusTypography,
+            content = content,
+        )
+    }
 }

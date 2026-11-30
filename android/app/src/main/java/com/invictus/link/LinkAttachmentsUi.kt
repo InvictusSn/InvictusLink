@@ -25,11 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -71,6 +73,8 @@ fun AttachmentPickerSheet(
     onDismiss: () -> Unit,
     onPicked: (List<PendingAttachment>) -> Unit,
     onError: (String) -> Unit,
+    onOpenTemplates: (() -> Unit)? = null,
+    activeProviderLabel: String? = null,
 ) {
     if (!visible) return
     val context = LocalContext.current
@@ -94,10 +98,8 @@ fun AttachmentPickerSheet(
     }
 
     fun resolveAndDeliverMany(uris: List<Uri>) {
-        if (uris.isEmpty()) {
-            onDismiss()
-            return
-        }
+        // User swiped down / backed out of picker without selecting anything: keep the sheet open.
+        if (uris.isEmpty()) return
         val resolved = mutableListOf<PendingAttachment>()
         var oversize = 0
         for (uri in uris.take(pickLimit)) {
@@ -113,26 +115,19 @@ fun AttachmentPickerSheet(
         }
         if (resolved.isNotEmpty()) {
             onPicked(resolved)
+            onDismiss()
         }
-        onDismiss()
     }
 
     fun resolveAndDeliver(uri: Uri?) {
-        if (uri == null) {
-            onDismiss()
-            return
-        }
-        val info = resolveUri(uri)
-        if (info == null) {
-            onDismiss()
-            return
-        }
+        if (uri == null) return
+        val info = resolveUri(uri) ?: return
         if (info.sizeBytes > ATTACHMENT_MAX_BYTES) {
             onError("${info.name} is larger than 25 MB")
         } else {
             onPicked(listOf(info))
+            onDismiss()
         }
-        onDismiss()
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -147,13 +142,16 @@ fun AttachmentPickerSheet(
         ActivityResultContracts.TakePicture(),
     ) { success ->
         val uri = cameraUri
+        cameraUri = null
+        // If the user backed out of the camera, keep the attachment sheet open.
         if (success && uri != null) {
             runCatching { resolveAttachmentInfo(context, uri) }
-                .onSuccess { onPicked(listOf(it)) }
+                .onSuccess {
+                    onPicked(listOf(it))
+                    onDismiss()
+                }
                 .onFailure { onError("Could not read the photo") }
         }
-        cameraUri = null
-        onDismiss()
     }
 
     fun launchCamera() {
@@ -164,7 +162,6 @@ fun AttachmentPickerSheet(
         }.onFailure {
             cameraUri = null
             onError("Could not open the camera: ${it.message ?: "unknown error"}")
-            onDismiss()
         }
     }
 
@@ -175,7 +172,6 @@ fun AttachmentPickerSheet(
             launchCamera()
         } else {
             onError("Camera permission is needed to take a photo")
-            onDismiss()
         }
     }
 
@@ -202,10 +198,21 @@ fun AttachmentPickerSheet(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                "Attach to prompt",
+                "Add to prompt",
                 style = MaterialTheme.typography.titleMedium,
                 color = InvictusBrand.White,
-                modifier = Modifier.padding(vertical = 10.dp),
+                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+            )
+            val providerNote = if (!activeProviderLabel.isNullOrBlank()) {
+                "Active: $activeProviderLabel · "
+            } else {
+                ""
+            }
+            Text(
+                "${providerNote}Photos are analyzed directly by vision-capable models (OpenAI, Claude, Gemini, xAI, and local vision servers). All files also save into your PC session.",
+                style = MaterialTheme.typography.bodySmall,
+                color = InvictusBrand.TextSecondary,
+                modifier = Modifier.padding(bottom = 8.dp),
             )
             AttachmentOptionRow(
                 icon = Icons.Outlined.Image,
@@ -242,6 +249,20 @@ fun AttachmentPickerSheet(
                 }.onFailure {
                     onError("Could not open the file picker")
                     onDismiss()
+                }
+            }
+            if (onOpenTemplates != null) {
+                HorizontalDivider(
+                    color = InvictusBrand.BorderSubtle,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+                AttachmentOptionRow(
+                    icon = Icons.AutoMirrored.Outlined.MenuBook,
+                    title = "Prompt library & templates",
+                    subtitle = "Insert or save reusable prompts",
+                ) {
+                    onDismiss()
+                    onOpenTemplates()
                 }
             }
         }
@@ -364,18 +385,25 @@ private fun AttachmentChip(
         }
         Box(
             modifier = Modifier
-                .size(22.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .background(InvictusBrand.Navy.copy(alpha = 0.8f))
                 .clickable(enabled = enabled, onClick = onRemove),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                Icons.Default.Close,
-                contentDescription = "Remove ${attachment.name}",
-                tint = InvictusBrand.Muted,
-                modifier = Modifier.size(13.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(InvictusBrand.Navy.copy(alpha = 0.8f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Remove ${attachment.name}",
+                    tint = InvictusBrand.TextSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
         }
     }
 }

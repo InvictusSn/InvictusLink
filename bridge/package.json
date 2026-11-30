@@ -2,27 +2,28 @@
   "name": "invictus-link-bridge",
   "private": true,
   "type": "module",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
-    "watch": "tsx watch src/index.ts"
+    "watch": "tsx watch src/index.ts",
+    "test": "npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@cursor/sdk": "*",
-    "cors": "*",
-    "dotenv": "*",
-    "express": "*",
+    "@cursor/sdk": "^1.0.17",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
     "qrcode": "^1.5.4",
-    "zod": "*"
+    "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@types/cors": "*",
-    "@types/express": "*",
-    "@types/node": "*",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.9.1",
     "@types/qrcode": "^1.5.6",
-    "tsx": "*",
-    "typescript": "*"
+    "tsx": "^4.22.4",
+    "typescript": "^6.0.3"
   }
 }

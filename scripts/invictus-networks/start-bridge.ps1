@@ -4,6 +4,7 @@
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+
 $bridgeDir = Join-Path $projectRoot "bridge"
 
 Push-Location $bridgeDir
@@ -20,7 +21,7 @@ try {
         Write-Host "Restarted existing bridge on port 3003."
     }
 
-    Write-Host "Starting bridge on port 3003..."
+    Write-Host "Starting bridge on http://10.66.66.21:3003 ..."
     Write-Host "Keep this window open while using Invictus Link on your phone."
     Write-Host ""
     npm run start

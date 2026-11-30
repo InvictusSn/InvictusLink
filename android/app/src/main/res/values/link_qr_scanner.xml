@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="link_navy_deep">#FF08090A</color>
-    <color name="link_navy_elevated">#FF1A1A32</color>
-    <color name="link_white">#FFE8EAED</color>
-    <color name="link_muted">#FF9BA3B5</color>
-    <color name="link_accent">#FF5B6EE8</color>
+    <color name="link_navy_deep">#FF14110F</color>
+    <color name="link_navy_elevated">#FF322B24</color>
+    <color name="link_white">#FFF2EAE2</color>
+    <color name="link_muted">#FFA99686</color>
+    <color name="link_accent">#FFC17F59</color>
 
     <style name="LinkQrCancelButton">
         <item name="android:background">@drawable/link_qr_cancel_bg</item>

@@ -1,32 +1,52 @@
-Invictus Link — quick start
-===========================
+Invictus Link v3.0 — Quick Start
+================================
 
-1. Install Invictus Link APK on your Android phone.
+OPTION A — 2-Minute Guided Setup on Windows (Recommended)
+---------------------------------------------------------
+No terminal, no manual .env editing, and no Node.js setup required:
 
-2. Set up private network (pick one):
-   - Tailscale on phone + PC  →  see docs/TAILSCALE_SETUP.md
-   - WireGuard + Pi hub       →  see docs/RASPBERRY_PI_VPN_HUB.md
+1. Download `Invictus Link.exe` and `InvictusLink.apk` from GitHub Releases:
+   https://github.com/InvictusSn/InvictusLink/releases
+2. Double-click `Invictus Link.exe` on your Windows PC.
+   The 4-step First-Run Setup Wizard launches automatically:
+   - Step 1 (Network): Auto-detects Tailscale (or installs it in 1 click),
+     with an Advanced toggle for WireGuard / self-hosted Pi hubs.
+   - Step 2 (Workspace & AI): Pick your projects folder and save your
+     Cursor API key (or 1-click detect local Ollama / LM Studio for $0).
+     Your private BRIDGE_TOKEN is auto-generated and saved locally (0600).
+   - Step 3 (Pair Phone): Scan the in-wizard QR to install InvictusLink.apk,
+     then scan the 1-use 120s Pairing QR in the app (paired in 1 scan!).
+   - Step 4 (Ready): Open the offline Desktop Web Workspace
+     (http://127.0.0.1:3003) or start chatting from your Android phone.
 
-3. On your PC:
-   - cd bridge && npm install && npm run build
-   - copy .env.example to .env — set BRIDGE_TOKEN and CURSOR_API_KEY
-   - npm start
-   - see docs/PC_BRIDGE_SETUP.md
 
-4. In the app (Connection tab):
-   - Bridge URL: http://YOUR-PC-IP:3003
-   - Pairing code: same as BRIDGE_TOKEN
-   - Connect Once
+OPTION B — Build & Run From Source (Developer CLI)
+--------------------------------------------------
+1. Generate shared design tokens and build the offline Web Workspace:
+   node scripts/build-web-to-bridge.mjs
 
-5. Home tab -> pick or create a session -> send a test prompt.
+2. Configure and start the PC Bridge:
+   cd bridge
+   npm install
+   copy .env.example .env
+   (Edit .env to set BRIDGE_TOKEN and optional CURSOR_API_KEY)
+   npm run build
+   npm start
 
-First-time phone install (QR): see docs/FIRST_INSTALL_AND_UPDATES.md
-Later app updates: Settings -> Check for update (no new QR needed)
+3. Open the offline Web Workspace in your browser:
+   http://127.0.0.1:3003
 
-Full user guide: docs/USER_GUIDE.md
-Product overview: PRODUCT.md
-Security: SECURITY.md
-Credits: ATTRIBUTIONS.md
-If you fork or ship derivatives: include LICENSE + credit Seth Naasko (see NOTICE)
+4. Install InvictusLink.apk on Android (8.0+ / API 26+), connect over
+   Tailscale or WireGuard, and pair on the Link tab.
+
+Docs & Guides:
+- Full user guide:         docs/USER_GUIDE.md
+- Tailscale setup:         docs/TAILSCALE_SETUP.md
+- WireGuard Pi hub:        docs/RASPBERRY_PI_VPN_HUB.md
+- PC Bridge setup:         docs/PC_BRIDGE_SETUP.md
+- First install & OTA:     docs/FIRST_INSTALL_AND_UPDATES.md
+- Security model:          SECURITY.md
+- Release notes:           RELEASE_NOTES_3.0.md
+- Credits & license:       ATTRIBUTIONS.md, NOTICE, LICENSE
 
 Your universe, Your way.

@@ -10,19 +10,72 @@ import {
   appendUpdateLog,
   releaseBridgeLock,
 } from "./bridgeState.js";
-import { loadSessionsFromDisk } from "./bridgeAuth.js";
+import { authRateLimitMiddleware, loadSessionsFromDisk } from "./bridgeAuth.js";
 import { registerRoutes } from "./registerRoutes.js";
 import { ensureUpdateLogMigrated } from "./updateLogMigration.js";
 import { listProviderRecords } from "./providers.js";
 import { refreshXaiPricing } from "./xaiPricing.js";
 
+const allowedOrigins = new Set<string>([
+  `http://localhost:${PORT}`,
+  `http://127.0.0.1:${PORT}`,
+  ...(process.env.CORS_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+]);
+
 const app = express();
-app.use(cors());
-app.use(express.json({ limit: "200kb" }));
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  next();
+});
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Allow non-browser clients (Android OkHttp, curl, Electron main) with no Origin,
+      // plus explicit local bridge origins. Deny arbitrary external web origins.
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+  }),
+);
+// Enforce auth rate limits BEFORE parsing any JSON request bodies.
+app.use(authRateLimitMiddleware);
+
+const defaultJsonParser = express.json({ limit: "200kb" });
+const CUSTOM_BODY_ROUTES = new Set(["/api/exports", "/api/attachments", "/api/crashlog"]);
+app.use((req, res, next) => {
+  const normalizedPath = req.path.toLowerCase().replace(/\/+$/, "");
+  // Routes with their own auth-first body parsers (raw/text/3mb JSON) bypass the global JSON parser.
+  if (CUSTOM_BODY_ROUTES.has(normalizedPath)) {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 
 registerRoutes(app);
 
-app.use(express.static(path.join(process.cwd(), "public")));
+const WEB_WORKSPACE_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
+
+app.use(
+  express.static(path.join(process.cwd(), "public"), {
+    dotfiles: "deny",
+    setHeaders(res, filePath) {
+      if (filePath.toLowerCase().endsWith(".html")) {
+        res.setHeader("Content-Security-Policy", WEB_WORKSPACE_CSP);
+      }
+    },
+  }),
+);
 
 acquireBridgeLock();
 ensureUpdateLogMigrated();

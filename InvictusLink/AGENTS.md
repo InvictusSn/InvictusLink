@@ -56,7 +56,7 @@ This folder is a **quick-start kit** (templates and guides). The full open-sourc
 
 **First launch:** setup walkthrough — Invictus branding, then VPN, bridge URL, pairing code.
 
-**Session behavior:** stays paired across app restarts until the user disconnects or installs an app update (then re-pair with the same saved bridge URL).
+**Session behavior:** stays paired across app restarts and app updates. Re-pair only after the user Disconnects, or if the encrypted session token is missing. Do not tell them to re-pair after every OTA.
 
 ---
 

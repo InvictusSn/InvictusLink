@@ -7,10 +7,10 @@ function legacyUpdateLogPaths(): string[] {
   const paths: string[] = [
     path.join(PROJECT_ROOT, "bridge", "update-log.jsonl"),
     path.join(PROJECT_ROOT, "update-log.jsonl"),
-    path.join(os.homedir(), "OneDrive", "Desktop", "InvictusApps", "bridge", "update-log.jsonl"),
+    path.join(os.homedir(), "Projects", "InvictusLink", "bridge", "update-log.jsonl"),
     path.join(os.homedir(), "Desktop", "InvictusApps", "bridge", "update-log.jsonl"),
     path.join(os.homedir(), "OneDrive", "Desktop", "done", "bridge", "update-log.jsonl"),
-    path.join(os.homedir(), "OneDrive", "Desktop", "CursorMobile", "bridge", "update-log.jsonl"),
+    path.join(os.homedir(), "OneDrive", "Desktop", "InvictusLink", "bridge", "update-log.jsonl"),
   ];
 
   const configFile = path.join(

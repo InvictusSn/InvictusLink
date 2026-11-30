@@ -1,0 +1,169 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    background-color: var(--iv-surface-canvas);
+    color: var(--iv-text-primary);
+    font-family: var(--iv-font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--iv-accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Theme-aware visual asset visibility helpers */
+:root[data-theme="dark"] .iv-light-only {
+  display: none;
+}
+
+:root[data-theme="light"] .iv-dark-only {
+  display: none;
+}
+
+/* Markdown prose inside assistant turns */
+.iv-prose {
+  font-size: 0.92rem;
+  line-height: 1.62;
+  color: var(--iv-text-primary);
+  word-break: break-word;
+}
+
+.iv-prose p {
+  margin: 0 0 0.75rem;
+}
+
+.iv-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.iv-prose h1,
+.iv-prose h2,
+.iv-prose h3,
+.iv-prose h4 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 1rem 0 0.45rem;
+  color: var(--iv-text-primary);
+}
+
+.iv-prose h1 {
+  font-size: 1.25rem;
+}
+
+.iv-prose h2 {
+  font-size: 1.1rem;
+}
+
+.iv-prose h3 {
+  font-size: 0.98rem;
+}
+
+.iv-prose ul,
+.iv-prose ol {
+  margin: 0.4rem 0 0.75rem;
+  padding-left: 1.35rem;
+}
+
+.iv-prose ul {
+  list-style-type: disc;
+}
+
+.iv-prose ol {
+  list-style-type: decimal;
+}
+
+.iv-prose li {
+  margin: 0.25rem 0;
+}
+
+.iv-prose blockquote {
+  margin: 0.65rem 0;
+  padding: 0.35rem 0.85rem;
+  border-left: 3px solid var(--iv-accent-primary);
+  background: var(--iv-surface-elevated);
+  border-radius: 0 8px 8px 0;
+  color: var(--iv-text-secondary);
+}
+
+.iv-prose a {
+  color: var(--iv-accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.iv-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.84rem;
+}
+
+.iv-prose th,
+.iv-prose td {
+  border: 1px solid var(--iv-border-subtle);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+
+.iv-prose th {
+  background: var(--iv-surface-elevated);
+  font-weight: 600;
+}
+
+.iv-inline-code {
+  font-family: var(--iv-font-mono);
+  font-size: 0.84em;
+  padding: 0.12rem 0.36rem;
+  border-radius: 5px;
+  background: var(--iv-surface-elevated);
+  border: 1px solid var(--iv-border-subtle);
+  color: var(--iv-accent-primary);
+}
+
+@keyframes ivFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.iv-enter {
+  animation: ivFadeSlideIn 140ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

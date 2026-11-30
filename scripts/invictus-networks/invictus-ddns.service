@@ -1,0 +1,8 @@
+[Unit]
+Description=Invictus DuckDNS update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/invictus-pulse/pi-ddns-update.sh

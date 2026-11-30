@@ -72,9 +72,82 @@ export function resolveSessionCwd(session: LinkSession, workspaceRoot: string): 
   return path.join(workspaceRoot, session.id);
 }
 
+/**
+ * Fail-closed ancestor-walking canonicalizer.
+ * Rejects dangling symlinks (lstat succeeds where realpath fails) and resolves
+ * the deepest existing ancestor via realpathSync before re-attaching tail segments.
+ */
+function resolveCanonicalFailClosed(targetPath: string): string | null {
+  const resolved = path.resolve(targetPath);
+  const tailSegments: string[] = [];
+  let cursor = resolved;
+
+  while (true) {
+    try {
+      const lstat = fs.lstatSync(cursor);
+      if (lstat.isSymbolicLink()) {
+        // Resolve live symlink target; dangling/broken symlinks must fail closed immediately.
+        try {
+          const real = fs.realpathSync(cursor);
+          return tailSegments.length > 0 ? path.join(real, ...tailSegments) : real;
+        } catch {
+          return null;
+        }
+      }
+      try {
+        const real = fs.realpathSync(cursor);
+        return tailSegments.length > 0 ? path.join(real, ...tailSegments) : real;
+      } catch {
+        return null;
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT") {
+        // Permission error, ELOOP, dangling symlink target, etc. -> fail closed.
+        return null;
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        // Reached filesystem root (e.g., non-existent drive letter like D:\ in tests);
+        // keep lexical path so cross-drive relative() still rejects it.
+        return resolved;
+      }
+      tailSegments.unshift(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+function normalizeForPlatformCompare(p: string): string {
+  return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+function relativeInsideRoot(child: string, root: string): string | null {
+  if (!child || !root || child.includes("\0") || root.includes("\0")) return null;
+  const resolvedRoot = resolveCanonicalFailClosed(root);
+  const resolvedChild = resolveCanonicalFailClosed(child);
+  if (!resolvedRoot || !resolvedChild) return null;
+  const relative = path.relative(
+    normalizeForPlatformCompare(resolvedRoot),
+    normalizeForPlatformCompare(resolvedChild),
+  );
+  if (
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    return null;
+  }
+  return relative;
+}
+
 export function isPathInsideRoot(child: string, root: string): boolean {
-  const relative = path.relative(path.resolve(root), path.resolve(child));
-  return relative !== ".." && !relative.startsWith(`..${path.sep}`);
+  return relativeInsideRoot(child, root) !== null;
+}
+
+export function isStrictlyInsideRoot(child: string, root: string): boolean {
+  const rel = relativeInsideRoot(child, root);
+  return rel !== null && rel.length > 0;
 }
 
 export function reloadProjectRegistry() {

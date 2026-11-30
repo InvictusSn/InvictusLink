@@ -1,5 +1,6 @@
-Invictus Link v2.0
-versionCode=129
-bridgeVersion=2.0.0
-syncedFromLive=2026-07-11
-
+Invictus Link v3.0
+versionName=3.0.0
+versionCode=160
+bridgeVersion=3.0.0
+webVersion=3.0.0
+desktopVersion=3.0.0

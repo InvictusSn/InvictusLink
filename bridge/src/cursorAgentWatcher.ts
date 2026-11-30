@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -8,18 +9,41 @@ type CompletionCallback = (details: {
   summaryPreview: string;
 }) => void;
 
-function walkTranscripts(root: string, onFile: (filePath: string) => void) {
-  if (!fs.existsSync(root)) return;
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+async function walkTranscriptsAsync(
+  root: string,
+  onFile: (filePath: string) => Promise<void>,
+): Promise<void> {
+  try {
+    await fsp.access(root);
+  } catch {
+    return;
+  }
+  const walk = async (dir: string): Promise<void> => {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith(".jsonl") && full.includes("agent-transcripts")) {
-        onFile(full);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (
+        entry.isFile() &&
+        entry.name.endsWith(".jsonl") &&
+        full.includes("agent-transcripts")
+      ) {
+        try {
+          await onFile(full);
+        } catch {
+          // Never let a single unreadable/vanished transcript crash the bridge.
+        }
       }
     }
   };
-  walk(root);
+  await walk(root);
 }
 
 function transcriptIdFromPath(filePath: string): string {
@@ -42,32 +66,36 @@ export class CursorAgentWatcher {
   private lastUserPreview = new Map<string, string>();
   private pollTimer: NodeJS.Timeout | null = null;
   private emitted = new Set<string>();
+  private scanning = false;
 
   start(onComplete: CompletionCallback) {
     this.stop();
     const root = path.join(os.homedir(), ".cursor", "projects");
-    walkTranscripts(root, (filePath) => {
-      if (fs.existsSync(filePath)) {
-        this.offsets.set(filePath, fs.statSync(filePath).size);
-      }
-    });
 
-    const scanFile = (filePath: string) => {
-      if (!fs.existsSync(filePath)) return;
-      const stat = fs.statSync(filePath);
+    const initOffsets = async () => {
+      await walkTranscriptsAsync(root, async (filePath) => {
+        const stat = await fsp.stat(filePath);
+        this.offsets.set(filePath, stat.size);
+      });
+    };
+    void initOffsets().catch(() => {});
+
+    const scanFile = async (filePath: string) => {
+      const stat = await fsp.stat(filePath);
       const prev = this.offsets.get(filePath) ?? 0;
       if (stat.size < prev) this.offsets.set(filePath, 0);
       const start = this.offsets.get(filePath) ?? 0;
       if (stat.size <= start) return;
 
-      const fd = fs.openSync(filePath, "r");
+      const handle = await fsp.open(filePath, "r");
       try {
-        const len = stat.size - start;
+        // Cap single read chunk to 1 MB to keep memory bounded.
+        const len = Math.min(stat.size - start, 1024 * 1024);
         const buf = Buffer.alloc(len);
-        fs.readSync(fd, buf, 0, len, start);
-        this.offsets.set(filePath, stat.size);
+        const { bytesRead } = await handle.read(buf, 0, len, start);
+        this.offsets.set(filePath, start + bytesRead);
         const transcriptId = transcriptIdFromPath(filePath);
-        for (const line of buf.toString("utf8").split("\n")) {
+        for (const line of buf.subarray(0, bytesRead).toString("utf8").split("\n")) {
           if (!line.trim()) continue;
           const userPreview = extractUserPreview(line);
           if (userPreview) this.lastUserPreview.set(filePath, userPreview);
@@ -97,12 +125,20 @@ export class CursorAgentWatcher {
           });
         }
       } finally {
-        fs.closeSync(fd);
+        await handle.close();
       }
     };
 
-    const scanAll = () => walkTranscripts(root, scanFile);
-    this.pollTimer = setInterval(scanAll, 2000);
+    const scanAll = () => {
+      if (this.scanning) return;
+      this.scanning = true;
+      void walkTranscriptsAsync(root, scanFile)
+        .catch(() => {})
+        .finally(() => {
+          this.scanning = false;
+        });
+    };
+    this.pollTimer = setInterval(scanAll, 4000);
   }
 
   stop() {
@@ -110,6 +146,7 @@ export class CursorAgentWatcher {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    this.scanning = false;
     this.offsets.clear();
     this.lastUserPreview.clear();
   }

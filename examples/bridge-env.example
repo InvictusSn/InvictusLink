@@ -1,17 +1,28 @@
-# Bridge token used by the phone app to authenticate.
-BRIDGE_TOKEN="change-me-to-a-long-random-string"
+# Invictus Link v3.0 PC Bridge Configuration
+# Copy this file to .env (or let Invictus Link.exe auto-generate BRIDGE_TOKEN on first run).
 
-# Cursor API key (required for agent execution).
-CURSOR_API_KEY="put-your-cursor-api-key-here"
+# Required: long random secret used to pair your phone & unlock the local Web Workspace.
+BRIDGE_TOKEN=change-me-to-a-long-random-secret
 
-# Must match :3003 in the app Connection URL.
+# Local TCP port for the PC bridge (default: 3003). Never port-forward to the public internet.
 PORT=3003
 
-# Optional: helps OTA update URLs when phone uses VPN IP.
-#PUBLIC_URL="http://100.x.x.x:3003"
+# Optional: Cursor API key for the built-in Cursor coding agent provider.
+# Additional providers (Grok, Claude, OpenAI, Gemini, Ollama, LM Studio) can be configured
+# from Settings -> AI Providers and are stored locally in bridge/config/providers.json (0600).
+CURSOR_API_KEY=
 
-# Optional model id (defaults to composer-2.5 in code).
-#CURSOR_MODEL_ID="composer-2.5"
+# Optional: Cursor model ID override (defaults to composer-2.5).
+#CURSOR_MODEL_ID=composer-2.5
 
-# Max minutes one prompt may run (default 10).
+# Optional: Max minutes a single agent task may run before timing out (default: 10).
 #TASK_TIMEOUT_MINUTES=10
+
+# Optional: Explicit public/VPN base URL used by /qr and OTA manifest links.
+#PUBLIC_URL=http://<your-pc-vpn-ip>:3003
+
+# Optional: Path to an Obsidian vault folder for [[Note]] rules context (read-only, .md only).
+#OBSIDIAN_VAULT_PATH=
+
+# Optional: Directory where Markdown conversation exports are saved.
+#EXPORT_DIR=

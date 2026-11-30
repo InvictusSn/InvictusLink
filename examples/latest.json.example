@@ -1,5 +1,6 @@
 {
-  "versionCode": VERSION_CODE,
-  "versionName": "VERSION_NAME",
-  "apkUrl": "http://YOUR-PC-IP:3003/download/InvictusLink.apk"
+  "versionCode": 160,
+  "versionName": "3.0.0",
+  "apkUrl": "http://<your-pc-vpn-ip>:3003/download/InvictusLink.apk",
+  "sha256": "<sha256-of-InvictusLink.apk>"
 }

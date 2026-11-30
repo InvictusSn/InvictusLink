@@ -84,12 +84,15 @@ fun Modifier.invictusScreenPadding(): Modifier = padding(
 )
 
 fun Modifier.invictusCardSurface(
-    background: Color = InvictusBrand.NavyElevated,
-    borderColor: Color = InvictusBrand.Hairline,
-): Modifier = this
-    .clip(RoundedCornerShape(InvictusDimens.cardRadius))
-    .background(background)
-    .border(1.dp, borderColor, RoundedCornerShape(InvictusDimens.cardRadius))
+    background: Color = InvictusBrand.Surface,
+    borderColor: Color = InvictusBrand.BorderSubtle,
+): Modifier {
+    val shape = RoundedCornerShape(InvictusBrand.CardRadiusDp.dp)
+    return this
+        .clip(shape)
+        .background(background)
+        .border(1.dp, borderColor, shape)
+}
 
 fun performConfirmHaptic(view: android.view.View) {
     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -140,6 +143,7 @@ fun InvictusStatusChip(
     tone: StatusTone,
     modifier: Modifier = Modifier,
     showDot: Boolean = true,
+    onClick: (() -> Unit)? = null,
 ) {
     val (bg, fg, dot) = when (tone) {
         StatusTone.Success -> Triple(
@@ -168,11 +172,22 @@ fun InvictusStatusChip(
             InvictusBrand.Muted,
         )
     }
+    val view = LocalView.current
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(InvictusDimens.chipRadius))
             .background(bg)
             .border(1.dp, fg.copy(alpha = 0.25f), RoundedCornerShape(InvictusDimens.chipRadius))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable {
+                        performTapHaptic(view)
+                        onClick()
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -199,7 +214,7 @@ fun InvictusChecklistRow(label: String, done: Boolean) {
         Icon(
             imageVector = if (done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
             contentDescription = null,
-            tint = if (done) InvictusBrand.Success else InvictusBrand.Muted.copy(alpha = 0.6f),
+            tint = if (done) InvictusBrand.Success else InvictusBrand.TextTertiary,
             modifier = Modifier.size(20.dp),
         )
         Text(
@@ -223,6 +238,8 @@ fun InvictusTextField(
     minLines: Int = 1,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions =
+        androidx.compose.foundation.text.KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: @Composable (() -> Unit)? = null,
     transparentBackground: Boolean = false,
@@ -266,7 +283,7 @@ fun InvictusTextField(
                     },
                 ),
             placeholder = placeholder?.let {
-                { Text(it, color = InvictusBrand.Muted.copy(alpha = 0.55f)) }
+                { Text(it, color = InvictusBrand.TextTertiary) }
             },
             enabled = enabled,
             readOnly = readOnly,
@@ -274,6 +291,7 @@ fun InvictusTextField(
             minLines = minLines,
             maxLines = maxLines,
             keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
             visualTransformation = visualTransformation,
             trailingIcon = trailingIcon,
             interactionSource = interactionSource,
@@ -397,14 +415,14 @@ fun InvictusSendButton(
             Icon(
                 Icons.Filled.Stop,
                 contentDescription = "Stop agent",
-                tint = InvictusBrand.White,
+                tint = InvictusBrand.OnAccent,
                 modifier = Modifier.size(22.dp),
             )
         } else {
             Icon(
                 Icons.AutoMirrored.Filled.Send,
                 contentDescription = "Send to PC",
-                tint = InvictusBrand.White.copy(alpha = if (enabled) 1f else 0.6f),
+                tint = InvictusBrand.OnAccent.copy(alpha = if (enabled) 1f else 0.7f),
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -419,14 +437,94 @@ fun InvictusRoundIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    highlighted: Boolean = false,
+    pulsing: Boolean = false,
+) {
+    if (pulsing) {
+        InvictusRoundIconButtonPulsing(
+            icon = icon,
+            contentDescription = contentDescription,
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            highlighted = highlighted,
+        )
+    } else {
+        InvictusRoundIconButtonCore(
+            icon = icon,
+            contentDescription = contentDescription,
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            highlighted = highlighted,
+            ringAlpha = if (highlighted) 0.7f else 1f,
+            fillAlpha = if (highlighted) 0.22f else 0f,
+            borderWidth = if (highlighted) 2.dp else 1.dp,
+        )
+    }
+}
+
+@Composable
+private fun InvictusRoundIconButtonPulsing(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") highlighted: Boolean = false,
+) {
+    val transition = rememberInfiniteTransition(label = "iconPulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(750),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "iconPulseAlpha",
+    )
+    InvictusRoundIconButtonCore(
+        icon = icon,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        highlighted = true,
+        ringAlpha = 0.35f + (0.55f * pulseAlpha),
+        fillAlpha = 0.12f + (0.22f * pulseAlpha),
+        borderWidth = 2.dp,
+    )
+}
+
+@Composable
+private fun InvictusRoundIconButtonCore(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    highlighted: Boolean,
+    ringAlpha: Float,
+    fillAlpha: Float,
+    borderWidth: androidx.compose.ui.unit.Dp,
 ) {
     val view = LocalView.current
     Box(
         modifier = modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(InvictusBrand.NavyElevated)
-            .border(1.dp, InvictusBrand.HairlineStrong, CircleShape)
+            .background(
+                if (highlighted || fillAlpha > 0f) InvictusBrand.Accent.copy(alpha = fillAlpha.coerceAtLeast(0.08f))
+                else InvictusBrand.NavyElevated,
+            )
+            .border(
+                width = borderWidth,
+                color = when {
+                    highlighted || fillAlpha > 0f -> InvictusBrand.Accent.copy(alpha = ringAlpha)
+                    else -> InvictusBrand.HairlineStrong
+                },
+                shape = CircleShape,
+            )
             .clickable(enabled = enabled) {
                 performTapHaptic(view)
                 onClick()
@@ -436,7 +534,11 @@ fun InvictusRoundIconButton(
         Icon(
             icon,
             contentDescription = contentDescription,
-            tint = if (enabled) InvictusBrand.White else InvictusBrand.Muted.copy(alpha = 0.5f),
+            tint = when {
+                !enabled -> InvictusBrand.Muted.copy(alpha = 0.5f)
+                highlighted || fillAlpha > 0f -> InvictusBrand.Accent
+                else -> InvictusBrand.White
+            },
             modifier = Modifier.size(20.dp),
         )
     }
@@ -487,8 +589,8 @@ fun InvictusRefreshAction(
 }
 
 @Composable
-fun InvictusSendingIndicator(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "sendingPulse")
+fun InvictusCardEdgePulse(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "cardEdgePulse")
     val alpha by transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
@@ -496,26 +598,14 @@ fun InvictusSendingIndicator(modifier: Modifier = Modifier) {
             animation = tween(900),
             repeatMode = RepeatMode.Reverse,
         ),
-        label = "sendingAlpha",
+        label = "cardEdgeAlpha",
     )
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(3.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(InvictusBrand.Accent.copy(alpha = alpha)),
-        )
-        Text(
-            "Agent working",
-            style = MaterialTheme.typography.labelSmall,
-            color = InvictusBrand.Accent.copy(alpha = 0.9f),
-        )
-    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(InvictusBrand.Accent.copy(alpha = alpha)),
+    )
 }
 
 @Composable
@@ -553,69 +643,91 @@ fun InvictusBottomBar(
     val view = LocalView.current
 
     Surface(
-        color = InvictusBrand.NavySurface,
-        shadowElevation = 12.dp,
+        color = InvictusBrand.Sidebar,
+        shadowElevation = if (InvictusBrand.IsDark) 8.dp else 4.dp,
         tonalElevation = 0.dp,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(72.dp)
-                .padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BottomTab.entries.forEach { tab ->
-                val selected = currentTab == tab
-                val badgeCount = if (tab == BottomTab.Activity) pendingCount else 0
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(InvictusBrand.BorderSubtle),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(60.dp)
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BottomTab.entries.forEach { tab ->
+                    val selected = currentTab == tab
+                    val badgeCount = if (tab == BottomTab.Activity) pendingCount else 0
+                    val itemTint = if (selected) InvictusBrand.Accent else InvictusBrand.TextSecondary
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(InvictusDimens.cardRadius))
-                        .clickable {
-                            performTapHaptic(view)
-                            onTabSelected(tab)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (selected) InvictusBrand.Accent.copy(alpha = 0.2f)
-                                else Color.Transparent,
-                            )
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(InvictusDimens.cardRadius))
+                            .clickable {
+                                performTapHaptic(view)
+                                onTabSelected(tab)
+                            }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        if (badgeCount > 0) {
-                            BadgedBox(badge = { Badge { Text("$badgeCount") } }) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (selected) InvictusBrand.Accent.copy(alpha = if (InvictusBrand.IsDark) 0.18f else 0.12f)
+                                    else Color.Transparent,
+                                )
+                                .padding(horizontal = 16.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (badgeCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = InvictusBrand.Warning,
+                                            contentColor = Color(0xFF14110F),
+                                        ) { Text("$badgeCount") }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                        contentDescription = tab.label,
+                                        tint = itemTint,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                            } else {
                                 Icon(
                                     imageVector = if (selected) tab.selectedIcon else tab.icon,
                                     contentDescription = tab.label,
-                                    tint = if (selected) InvictusBrand.White else InvictusBrand.Muted,
+                                    tint = itemTint,
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
-                        } else {
-                            Icon(
-                                imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                contentDescription = tab.label,
-                                tint = if (selected) InvictusBrand.White else InvictusBrand.Muted,
-                            )
                         }
-                    }
-                    if (selected) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 10.dp)
-                                .width(20.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(InvictusBrand.Accent),
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) {
+                                    androidx.compose.ui.text.font.FontWeight.SemiBold
+                                } else {
+                                    androidx.compose.ui.text.font.FontWeight.Medium
+                                },
+                            ),
+                            color = itemTint,
+                            maxLines = 1,
                         )
                     }
                 }

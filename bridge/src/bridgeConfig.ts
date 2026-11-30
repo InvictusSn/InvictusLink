@@ -36,10 +36,13 @@ export const UPDATE_LOG_PATH =
 /** Where Link conversation exports from the phone are saved on the PC. */
 export function getDefaultExportDir(): string {
   const home = os.homedir();
-  const oneDriveDesktop = path.join(home, "OneDrive", "Desktop", "GrokResearch");
-  const desktop = path.join(home, "Desktop", "GrokResearch");
-  if (fs.existsSync(path.join(home, "OneDrive", "Desktop"))) return oneDriveDesktop;
-  return desktop;
+  const desktopRoot = fs.existsSync(path.join(home, "OneDrive", "Desktop"))
+    ? path.join(home, "OneDrive", "Desktop")
+    : path.join(home, "Desktop");
+  // Keep existing GrokResearch folder for backward compatibility; default new installs to InvictusLinkExports.
+  const legacyDir = path.join(desktopRoot, "GrokResearch");
+  if (fs.existsSync(legacyDir)) return legacyDir;
+  return path.join(desktopRoot, "InvictusLinkExports");
 }
 
 export const EXPORT_DIR =
@@ -82,7 +85,7 @@ export function discoverInvictusAppsRoot(): string {
 
   const home = os.homedir();
   for (const candidate of [
-    path.join(home, "OneDrive", "Desktop", "InvictusApps"),
+    path.join(home, "Projects", "InvictusLink"),
     path.join(home, "Desktop", "InvictusApps"),
   ]) {
     if (looksLikeInvictusAppsRoot(candidate)) return candidate;
@@ -101,10 +104,10 @@ export const LATEST_JSON_PATH = path.join(DOWNLOAD_DIR, "latest.json");
 export const APK_FILENAME = "InvictusLink.apk";
 export const APK_PATH = path.join(DOWNLOAD_DIR, APK_FILENAME);
 export const PULSE_LATEST_JSON_PATH = path.join(DOWNLOAD_DIR, "pulse-latest.json");
-export const PULSE_APK_FILENAME = "InvictusPulse.apk";
+export const PULSE_APK_FILENAME = "CompanionApp.apk";
 export const PULSE_APK_PATH = path.join(DOWNLOAD_DIR, PULSE_APK_FILENAME);
 
-export const BRIDGE_VERSION = "2.0.0";
+export const BRIDGE_VERSION = "2.1.0";
 
 export function getDefaultPublicUrl() {
   const fromEnv = process.env.PUBLIC_URL;
@@ -128,14 +131,56 @@ export function getDefaultPublicUrl() {
   return fallback ?? `http://localhost:${PORT}`;
 }
 
+export function getAllowedBridgeHosts(): Set<string> {
+  const hosts = new Set<string>(["localhost", "127.0.0.1", "::1", "[::1]"]);
+  const addFromUrl = (raw?: string) => {
+    if (!raw?.trim()) return;
+    try {
+      const u = new URL(raw.trim());
+      if (u.hostname) hosts.add(u.hostname.toLowerCase());
+    } catch {
+      // ignore invalid env URL
+    }
+  };
+  addFromUrl(process.env.PUBLIC_URL);
+  addFromUrl(getDefaultPublicUrl());
+  for (const extra of (process.env.ALLOWED_HOSTS ?? "").split(",")) {
+    const clean = extra.trim().toLowerCase();
+    if (clean) hosts.add(clean);
+  }
+  const nets = os.networkInterfaces();
+  for (const infos of Object.values(nets)) {
+    for (const info of infos || []) {
+      if (!info?.address) continue;
+      const addr = info.address.toLowerCase();
+      hosts.add(addr);
+      if (addr.includes(":")) hosts.add(`[${addr}]`);
+    }
+  }
+  return hosts;
+}
+
 export function getRequestBaseUrl(req: express.Request): string {
-  const host = req.get("host");
-  if (!host) return getDefaultPublicUrl().replace(/\/$/, "");
-  const proto =
-    req.protocol === "https" || req.get("x-forwarded-proto") === "https"
-      ? "https"
-      : "http";
-  return `${proto}://${host}`;
+  const rawHost = req.get("host")?.trim();
+  if (!rawHost) return getDefaultPublicUrl().replace(/\/$/, "");
+  try {
+    const parsed = new URL(`http://${rawHost}`);
+    const hostname = parsed.hostname.toLowerCase();
+    const allowed = getAllowedBridgeHosts();
+    const portOk = !parsed.port || parsed.port === String(PORT);
+    if (!allowed.has(hostname) || !portOk) {
+      return getDefaultPublicUrl().replace(/\/$/, "");
+    }
+    const trustProxy = Boolean(req.app?.get("trust proxy"));
+    const proto =
+      req.protocol === "https" ||
+      (trustProxy && req.get("x-forwarded-proto") === "https")
+        ? "https"
+        : "http";
+    return `${proto}://${parsed.host}`;
+  } catch {
+    return getDefaultPublicUrl().replace(/\/$/, "");
+  }
 }
 
 export const DEFAULT_QR_URL = getDefaultPublicUrl();

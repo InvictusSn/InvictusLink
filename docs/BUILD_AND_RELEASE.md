@@ -87,6 +87,24 @@ Users update from the app: **Settings → Check for update → Install update**.
 
 ---
 
+## Bridge source zip (optional distribution)
+
+Sanitized zip (no secrets):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\invictus-networks\build-bridge-source-zip.ps1
+```
+
+Output: `InvictusLink/InvictusLink-bridge-source.zip`
+
+Run audit before sending:
+
+```powershell
+python scripts\invictus-networks\audit-bridge-zip.py InvictusLink\InvictusLink-bridge-source.zip
+```
+
+---
+
 ## GitHub Release checklist
 
 1. Tag `v2.0`

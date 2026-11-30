@@ -69,7 +69,7 @@ wg genkey | tee you-phone-private.key | wg pubkey > you-phone-public.key
 |--------|--------|
 | Pi hub | `10.66.66.1` |
 | Your phone | `10.66.66.10` |
-| Your PC | `10.66.66.11` |
+| Your PC | `10.66.66.21` |
 | User B phone | `10.66.66.20` |
 | User B PC | `10.66.66.21` |
 
@@ -86,7 +86,7 @@ PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACC
 [Peer]
 # Your PC
 PublicKey = PASTE_YOU_PC_PUBLIC_KEY
-AllowedIPs = 10.66.66.11/32
+AllowedIPs = 10.66.66.21/32
 
 [Peer]
 # Your phone
@@ -126,7 +126,7 @@ Install WireGuard, create tunnel:
 ```ini
 [Interface]
 PrivateKey = PASTE_YOU_PC_PRIVATE_KEY
-Address = 10.66.66.11/24
+Address = 10.66.66.21/24
 
 [Peer]
 PublicKey = PASTE_PI_PUBLIC_KEY
@@ -168,7 +168,7 @@ Import in **WireGuard** app (QR or file).
 powershell -ExecutionPolicy Bypass -File scripts\invictus-networks\allow-bridge-firewall.ps1
 ```
 
-3. In Link: **`http://10.66.66.11:3003`** (your PC VPN IP).
+3. In Link: **`http://10.66.66.21:3003`** (your PC VPN IP).
 
 ### Pi link proxy (optional)
 
@@ -179,7 +179,7 @@ If phone → PC peer routing is flaky, run a TCP proxy on the Pi at `10.66.66.1:
 ## Phase 7 — Invictus Link
 
 1. WireGuard **ON** on phone.
-2. Connection URL: `http://10.66.66.11:3003` (or `http://10.66.66.1:3003` if using Pi proxy).
+2. Connection URL: `http://10.66.66.21:3003` (or `http://10.66.66.1:3003` if using Pi proxy).
 3. Pair with `BRIDGE_TOKEN`.
 
 ---

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Relay Invictus Link bridge on Pi VPN IP -> PC LAN (bypasses broken wg peer routing).
 # Run on Pi after copying from PC:
-#   scp scripts/invictus-networks/setup-pi-link-proxy.sh user@vpn-hub.local:~/
+#   scp scripts/invictus-networks/setup-pi-link-proxy.sh invictus@vpn-hub.local:~/
 #   ssh user@vpn-hub.local 'bash ~/setup-pi-link-proxy.sh 192.168.1.50 3003'
 
 set -euo pipefail

@@ -115,9 +115,9 @@ fun RulesSection(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text("Rules", style = MaterialTheme.typography.titleSmall, color = InvictusBrand.White)
+                    Text("Standing instructions", style = MaterialTheme.typography.titleSmall, color = InvictusBrand.White)
                     Text(
-                        "Standing instructions the AI follows on every prompt",
+                        "System prompts the AI follows on every reply (separate from Memory)",
                         style = MaterialTheme.typography.labelSmall,
                         color = InvictusBrand.Muted,
                     )
@@ -132,7 +132,7 @@ fun RulesSection(
                     color = InvictusBrand.Muted,
                 )
                 rules.isEmpty() && !loading -> Text(
-                    "No rules yet. Add one to give the AI persistent instructions.",
+                    "No standing instructions yet. Add a system prompt the AI will follow on every reply.",
                     style = MaterialTheme.typography.bodySmall,
                     color = InvictusBrand.Muted,
                 )
@@ -158,7 +158,7 @@ fun RulesSection(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Add rule")
+                    Text("Add system prompt")
                 }
             }
         }
@@ -223,11 +223,11 @@ private fun RuleRow(
             onCheckedChange = { if (!busy) onToggle(it) },
             enabled = !busy,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = InvictusBrand.White,
+                checkedThumbColor = InvictusBrand.OnAccent,
                 checkedTrackColor = InvictusBrand.Accent,
                 uncheckedThumbColor = InvictusBrand.Muted,
                 uncheckedTrackColor = InvictusBrand.Hairline,
-                disabledCheckedThumbColor = InvictusBrand.White.copy(alpha = 0.7f),
+                disabledCheckedThumbColor = InvictusBrand.OnAccent.copy(alpha = 0.7f),
                 disabledCheckedTrackColor = InvictusBrand.Accent.copy(alpha = 0.6f),
                 disabledUncheckedThumbColor = InvictusBrand.Muted.copy(alpha = 0.7f),
                 disabledUncheckedTrackColor = InvictusBrand.Hairline,
@@ -236,13 +236,13 @@ private fun RuleRow(
         IconButton(
             onClick = onDelete,
             enabled = !busy,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 Icons.Default.Close,
                 contentDescription = "Delete rule",
-                tint = InvictusBrand.Muted.copy(alpha = 0.7f),
-                modifier = Modifier.size(15.dp),
+                tint = InvictusBrand.TextTertiary,
+                modifier = Modifier.size(18.dp),
             )
         }
     }

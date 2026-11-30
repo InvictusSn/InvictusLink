@@ -6,8 +6,13 @@
  * Availability is probed with a short timeout and cached so routing stays fast.
  */
 
-import { PROVIDER_META, type ProviderRecord } from "./providers.js";
-import { getActiveProvider, listProviderRecords } from "./providers.js";
+import {
+  getActiveProvider,
+  listProviderRecords,
+  PROVIDER_META,
+  type ProviderRecord,
+  validateProviderBaseUrl,
+} from "./providers.js";
 
 export type RouteCategory =
   | "coding"
@@ -124,9 +129,14 @@ const availabilityCache = new Map<string, { ok: boolean; checkedAt: number }>();
 
 function localBaseUrl(rec: ProviderRecord): string {
   const meta = PROVIDER_META[rec.type];
-  const base = (rec.baseUrl || meta?.defaultBaseUrl || "").replace(/\/$/, "");
-  if (!base) return "";
-  return base.endsWith("/v1") ? base : `${base}/v1`;
+  const raw = (rec.baseUrl || meta?.defaultBaseUrl || "").replace(/\/$/, "");
+  if (!raw) return "";
+  try {
+    const validated = validateProviderBaseUrl(raw, rec.type);
+    return validated.endsWith("/v1") ? validated : `${validated}/v1`;
+  } catch {
+    return "";
+  }
 }
 
 async function isLocalProviderAvailable(rec: ProviderRecord): Promise<boolean> {
@@ -143,8 +153,12 @@ async function isLocalProviderAvailable(rec: ProviderRecord): Promise<boolean> {
   const controller = new AbortController();
   const handle = setTimeout(() => controller.abort(), AVAILABILITY_TIMEOUT_MS);
   try {
-    const res = await fetch(`${base}/models`, { signal: controller.signal });
+    const res = await fetch(`${base}/models`, {
+      signal: controller.signal,
+      redirect: "error",
+    });
     ok = res.ok;
+    await res.body?.cancel().catch(() => {});
   } catch {
     ok = false;
   } finally {

@@ -23,6 +23,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 import java.io.File
+import java.net.NetworkInterface
 import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -70,10 +71,39 @@ private const val PREF_SEEN_COMPLETION_KEYS = "seen_completion_keys_json"
 internal const val PREF_PENDING_UPDATE_CODE = "pending_update_code"
 internal const val PREF_PENDING_UPDATE_NAME = "pending_update_name"
 internal const val PREF_PENDING_UPDATE_URL = "pending_update_url"
+internal const val PREF_PENDING_UPDATE_SHA256 = "pending_update_sha256"
 internal const val PREF_PINNED_PROVIDER_IDS = "pinned_provider_ids_json"
+private const val PREF_UI_PALETTE_ID = "ui_palette_id"
+private const val PREF_UI_THEME_MODE = "ui_theme_mode"
 private const val PREF_PHONE_TASK_IDS = "phone_originated_task_ids_json"
+
+internal fun loadSavedPaletteId(context: Context): InvictusPaletteId {
+    val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(PREF_UI_PALETTE_ID, null)
+    return InvictusPaletteId.fromPrefKey(raw)
+}
+
+internal fun savePaletteId(context: Context, paletteId: InvictusPaletteId) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(PREF_UI_PALETTE_ID, paletteId.prefKey)
+        .apply()
+}
+
+internal fun loadSavedThemeMode(context: Context): InvictusThemeMode {
+    val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(PREF_UI_THEME_MODE, null)
+    return InvictusThemeMode.fromPrefKey(raw)
+}
+
+internal fun saveThemeMode(context: Context, mode: InvictusThemeMode) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(PREF_UI_THEME_MODE, mode.prefKey)
+        .apply()
+}
 private const val MAX_PERSISTED_LOG_ENTRIES = 200
-private const val MAX_PROMPT_HISTORY = 20
+private const val MAX_PROMPT_HISTORY = 100
 private const val NOTIFICATION_CHANNEL_ID = "app_alerts"
 const val PREFS_NAME = "invictus_prefs"
 
@@ -125,9 +155,15 @@ internal fun extractBridgeHost(baseUrl: String): String {
     }.getOrDefault("")
 }
 
+internal fun ipv4HostForVpnMatch(raw: String): String {
+    val unscoped = raw.substringBefore('%')
+    val mapped = unscoped.substringAfterLast(':')
+    return if (mapped.count { it == '.' } == 3) mapped else unscoped
+}
+
 internal fun isTailscaleHost(host: String): Boolean {
     if (host.isBlank()) return false
-    val parts = host.split(".")
+    val parts = ipv4HostForVpnMatch(host).split(".")
     if (parts.size != 4) return false
     val octets = parts.mapNotNull { it.toIntOrNull() }
     if (octets.size != 4) return false
@@ -136,7 +172,7 @@ internal fun isTailscaleHost(host: String): Boolean {
 
 internal fun isInvictusVpnHost(host: String): Boolean {
     if (host.isBlank()) return false
-    val parts = host.split(".")
+    val parts = ipv4HostForVpnMatch(host).split(".")
     if (parts.size != 4) return false
     val octets = parts.mapNotNull { it.toIntOrNull() }
     if (octets.size != 4) return false
@@ -178,34 +214,91 @@ internal fun isTailscaleVpnActive(context: Context): Boolean {
     return false
 }
 
+internal data class DeviceVpnSnapshot(
+    val vpnTransportActive: Boolean,
+    val tailscaleAddressOnDevice: Boolean,
+    val invictusVpnAddressOnDevice: Boolean,
+)
+
+/**
+ * TRANSPORT_VPN is any VPN (Tailscale, WireGuard, commercial). Fingerprint
+ * which one by looking for Tailscale CGNAT (100.64/10) vs Invictus (10.66.66.x)
+ * on VPN link properties and up interfaces.
+ */
+internal fun inspectDeviceVpn(context: Context): DeviceVpnSnapshot {
+    val connectivityManager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    var vpnTransportActive = false
+    var tailscaleAddressOnDevice = false
+    var invictusVpnAddressOnDevice = false
+
+    fun absorb(raw: String?) {
+        val host = raw?.let(::ipv4HostForVpnMatch) ?: return
+        if (isTailscaleHost(host)) tailscaleAddressOnDevice = true
+        if (isInvictusVpnHost(host)) invictusVpnAddressOnDevice = true
+    }
+
+    for (network in connectivityManager.allNetworks) {
+        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: continue
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            vpnTransportActive = true
+        }
+        val properties = connectivityManager.getLinkProperties(network) ?: continue
+        for (address in properties.linkAddresses) {
+            absorb(address.address.hostAddress)
+        }
+    }
+
+    if (!tailscaleAddressOnDevice || !invictusVpnAddressOnDevice) {
+        val interfaces = runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+        for (nif in interfaces) {
+            val up = runCatching { nif.isUp && !nif.isLoopback }.getOrDefault(false)
+            if (!up) continue
+            val addresses = runCatching { nif.inetAddresses.toList() }.getOrDefault(emptyList())
+            for (inet in addresses) {
+                absorb(inet.hostAddress)
+            }
+            if (tailscaleAddressOnDevice && invictusVpnAddressOnDevice) break
+        }
+    }
+
+    return DeviceVpnSnapshot(
+        vpnTransportActive = vpnTransportActive,
+        tailscaleAddressOnDevice = tailscaleAddressOnDevice,
+        invictusVpnAddressOnDevice = invictusVpnAddressOnDevice,
+    )
+}
+
 internal fun evaluateConnectionDiagnostics(
     context: Context,
     baseUrl: String,
 ): ConnectionDiagnostics {
+    val vpn = inspectDeviceVpn(context)
+    val installed = isTailscaleInstalled(context)
     if (baseUrl.isBlank()) {
         return ConnectionDiagnostics(
             usesTailscaleAddress = false,
             usesInvictusVpnAddress = false,
-            tailscaleInstalled = isTailscaleInstalled(context),
-            tailscaleVpnActive = isTailscaleVpnActive(context),
+            tailscaleInstalled = installed,
+            vpnTransportActive = vpn.vpnTransportActive,
+            tailscaleAddressOnDevice = vpn.tailscaleAddressOnDevice,
+            invictusVpnAddressOnDevice = vpn.invictusVpnAddressOnDevice,
             bridgeReachable = false,
         )
     }
     val host = extractBridgeHost(baseUrl)
     val usesTailscale = isTailscaleHost(host)
     val usesInvictusVpn = isInvictusVpnHost(host)
-    val installed = isTailscaleInstalled(context)
-    val vpnActive = isTailscaleVpnActive(context)
-    val bridgeReachable = if (baseUrl.isBlank()) {
-        false
-    } else {
-        runCatching { checkBridgeHealth(baseUrl) }.getOrDefault(false)
-    }
+    val bridgeReachable = runCatching { checkBridgeHealth(baseUrl) }.getOrDefault(false)
     return ConnectionDiagnostics(
         usesTailscaleAddress = usesTailscale,
         usesInvictusVpnAddress = usesInvictusVpn,
         tailscaleInstalled = installed,
-        tailscaleVpnActive = vpnActive,
+        vpnTransportActive = vpn.vpnTransportActive,
+        tailscaleAddressOnDevice = vpn.tailscaleAddressOnDevice,
+        invictusVpnAddressOnDevice = vpn.invictusVpnAddressOnDevice,
         bridgeReachable = bridgeReachable,
     )
 }
@@ -405,17 +498,18 @@ internal fun loadSavedSession(context: Context, currentVersionCode: Int): Sessio
     }
     val token = LinkSecureStore.loadSessionToken(context) ?: return null
     val expiresAt = prefs.getLong(PREF_SESSION_EXPIRES_AT, 0L)
-    val appVersion = prefs.getInt(PREF_SESSION_APP_VERSION, -1)
-    if (appVersion != currentVersionCode) {
-        clearSession(context)
-        return null
-    }
     val startedAt = prefs.getLong(PREF_SESSION_STARTED_AT, System.currentTimeMillis())
+    val appVersion = prefs.getInt(PREF_SESSION_APP_VERSION, -1)
+    // Keep the encrypted session across OTA / versionCode bumps. Wiping here
+    // left Home dead with a saved bridge URL but no token (re-pair after every update).
+    if (appVersion != currentVersionCode) {
+        prefs.edit().putInt(PREF_SESSION_APP_VERSION, currentVersionCode).apply()
+    }
     return SessionInfo(
         token = token,
         expiresAtMs = expiresAt,
         startedAtMs = startedAt,
-        appVersionCode = appVersion
+        appVersionCode = currentVersionCode,
     )
 }
 

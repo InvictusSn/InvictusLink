@@ -80,6 +80,21 @@ data class TokenUsage(
 data class ProvidersListResult(
     val providers: List<AiProviderInfo>,
     val routingMode: String,
+    val lanDiscoverEnabled: Boolean = false,
+)
+
+data class DiscoveredLocalServer(
+    val type: String,
+    val baseUrl: String,
+    val label: String,
+    val local: Boolean,
+)
+
+data class DiscoverStatusResult(
+    val lanDiscoverEnabled: Boolean,
+    val scanning: Boolean,
+    val results: List<DiscoveredLocalServer>,
+    val error: String? = null,
 )
 
 /** A file/photo the user attached to the prompt, not yet uploaded. */
@@ -135,6 +150,32 @@ data class LinkRule(
     val text: String,
     val enabled: Boolean,
     val vaultNotes: List<String>,
+)
+
+/** Durable remembered facts for an assistant (not standing instructions). */
+data class AssistantMemoryEntry(
+    val id: String,
+    val providerKey: String,
+    val projectId: String?,
+    val text: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+/** Calendar / email / MCP outbound draft — Approve before send/write. */
+data class OutboundDraft(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val summary: String,
+    val status: String,
+    val createdAt: Long,
+    val result: String? = null,
+)
+
+data class QueuedPrompt(
+    val id: String,
+    val text: String,
 )
 
 data class ProviderCostSummary(
@@ -201,45 +242,90 @@ data class PromptTemplate(
 )
 
 data class ConnectionDiagnostics(
-    val usesTailscaleAddress: Boolean,
-    val usesInvictusVpnAddress: Boolean,
-    val tailscaleInstalled: Boolean,
-    val tailscaleVpnActive: Boolean,
-    val bridgeReachable: Boolean,
+    val usesTailscaleAddress: Boolean = false,
+    val usesInvictusVpnAddress: Boolean = false,
+    val tailscaleInstalled: Boolean = false,
+    /** Any Android TRANSPORT_VPN. Not Tailscale-specific. */
+    val vpnTransportActive: Boolean = false,
+    /** Phone has a 100.64.0.0/10 address (Tailscale CGNAT). */
+    val tailscaleAddressOnDevice: Boolean = false,
+    /** Phone has a 10.66.66.0/24 address (Invictus WireGuard). */
+    val invictusVpnAddressOnDevice: Boolean = false,
+    val bridgeReachable: Boolean = false,
 ) {
     private val vpnRequired: Boolean
         get() = usesTailscaleAddress || usesInvictusVpnAddress
 
+    /** A VPN is up, but neither Tailscale nor Invictus addressing was visible. */
+    val vpnIdentityUnknown: Boolean
+        get() = vpnTransportActive && !tailscaleAddressOnDevice && !invictusVpnAddressOnDevice
+
+    /**
+     * Whether this URL's VPN requirement is met.
+     * Tailscale URLs need a Tailscale address, not "some VPN".
+     * WireGuard URLs need a VPN (any TRANSPORT_VPN or a 10.66.66.x address).
+     * LAN / other URLs do not require a VPN.
+     */
+    val vpnOkForUrl: Boolean
+        get() = when {
+            usesTailscaleAddress -> tailscaleAddressOnDevice
+            usesInvictusVpnAddress -> vpnTransportActive || invictusVpnAddressOnDevice
+            else -> true
+        }
+
+    val vpnChecklistLabel: String
+        get() = when {
+            usesTailscaleAddress && vpnIdentityUnknown -> "VPN on (can't tell which)"
+            usesTailscaleAddress -> "Tailscale active"
+            usesInvictusVpnAddress -> "VPN active"
+            else -> "VPN not required"
+        }
+
+    val vpnChecklistDone: Boolean
+        get() = when {
+            usesTailscaleAddress && vpnIdentityUnknown -> true
+            usesTailscaleAddress -> tailscaleAddressOnDevice
+            usesInvictusVpnAddress -> vpnTransportActive || invictusVpnAddressOnDevice
+            else -> true
+        }
+
     val isReady: Boolean
-        get() = bridgeReachable && (!vpnRequired || tailscaleVpnActive)
+        get() = bridgeReachable && (!vpnRequired || vpnOkForUrl || vpnIdentityUnknown)
 
     val bannerState: ConnectionBannerState
         get() = when {
             isReady -> ConnectionBannerState.Ready
-            vpnRequired && tailscaleVpnActive -> ConnectionBannerState.VpnOnly
+            vpnRequired && vpnChecklistDone -> ConnectionBannerState.VpnOnly
             else -> ConnectionBannerState.Disconnected
         }
 
     val statusMessage: String
         get() = when {
-            usesInvictusVpnAddress && !tailscaleVpnActive ->
+            usesInvictusVpnAddress && !vpnChecklistDone ->
                 "Turn on WireGuard on this device to reach your PC."
             usesInvictusVpnAddress && !bridgeReachable ->
                 "VPN is on, but your PC bridge isn't responding. Is the bridge running on your PC?"
             usesInvictusVpnAddress && bridgeReachable ->
                 "Connected to your PC bridge."
-            usesTailscaleAddress && !tailscaleVpnActive && !tailscaleInstalled ->
-                "Install Tailscale to reach your PC bridge."
-            usesTailscaleAddress && !tailscaleVpnActive ->
-                "Open Tailscale and connect to your network."
-            usesTailscaleAddress && tailscaleVpnActive && !bridgeReachable ->
+            usesTailscaleAddress && tailscaleAddressOnDevice && !bridgeReachable ->
                 "Tailscale is on, but your PC bridge isn't responding."
+            usesTailscaleAddress && vpnIdentityUnknown && !bridgeReachable ->
+                "A VPN is on, but this app can't tell if it's Tailscale. Open Tailscale to reach this URL."
+            usesTailscaleAddress && !tailscaleAddressOnDevice && vpnTransportActive && !bridgeReachable ->
+                "A VPN is on, but this phone has no Tailscale address (100.x). Open Tailscale to reach this URL."
+            usesTailscaleAddress && !tailscaleAddressOnDevice && !tailscaleInstalled ->
+                "Install Tailscale to reach your PC bridge."
+            usesTailscaleAddress && !tailscaleAddressOnDevice ->
+                "Open Tailscale and connect to your network."
+            usesTailscaleAddress && bridgeReachable ->
+                "Bridge reachable."
             !usesTailscaleAddress && !usesInvictusVpnAddress && !bridgeReachable ->
                 "Your PC isn't reachable. Check the bridge URL and that the bridge is running."
             bridgeReachable -> "Bridge reachable."
             else -> "Checking connection…"
         }
 
+    /** Tailscale button only for Tailscale URLs, and only when Tailscale is not confirmed. */
     val showOpenTailscale: Boolean
-        get() = usesTailscaleAddress && !tailscaleVpnActive
+        get() = usesTailscaleAddress && !tailscaleAddressOnDevice
 }

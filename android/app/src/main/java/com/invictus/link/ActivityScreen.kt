@@ -2,6 +2,7 @@ package com.invictus.link
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,11 +58,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterialApi::class)
+@OptIn(ExperimentalMaterialApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ActivityScreen(
     section: ActivitySection,
@@ -78,14 +83,24 @@ fun ActivityScreen(
     loadingApprovals: Boolean,
     approvals: List<PendingApprovalItem>,
     approvingIds: Set<String>,
+    denyingIds: Set<String>,
     onRefreshApprovals: () -> Unit,
     onApprove: (PendingApprovalItem) -> Unit,
+    onDeny: (PendingApprovalItem) -> Unit,
     loadingLog: Boolean = false,
+    outboundDrafts: List<OutboundDraft> = emptyList(),
+    loadingDrafts: Boolean = false,
+    busyDraftIds: Set<String> = emptySet(),
+    isPairedForDrafts: Boolean = false,
+    onRefreshDrafts: () -> Unit = {},
+    onApproveDraft: (OutboundDraft) -> Unit = {},
+    onRejectDraft: (OutboundDraft) -> Unit = {},
+    onCreateSampleDraft: () -> Unit = {},
 ) {
     val refreshing = when (section) {
         ActivitySection.Digest -> loadingDigest || loadingCosts
         ActivitySection.Log -> loadingLog
-        ActivitySection.Approvals -> loadingApprovals
+        ActivitySection.Approvals -> loadingApprovals || loadingDrafts
     }
     val pullState = rememberPullRefreshState(refreshing, onRefresh = {
         when (section) {
@@ -94,44 +109,103 @@ fun ActivityScreen(
                 onRefreshCosts()
             }
             ActivitySection.Log -> onRefreshLog()
-            ActivitySection.Approvals -> onRefreshApprovals()
+            ActivitySection.Approvals -> {
+                onRefreshApprovals()
+                onRefreshDrafts()
+            }
         }
     })
 
+    val sections = ActivitySection.entries
+    val pagerState = rememberPagerState(initialPage = section.ordinal) { sections.size }
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(section) {
+        if (pagerState.currentPage != section.ordinal) {
+            pagerState.animateScrollToPage(section.ordinal)
+        }
+    }
+
+    LaunchedEffect(pagerState.settledPage) {
+        val settled = sections[pagerState.settledPage]
+        if (settled != section) {
+            onSectionChange(settled)
+        }
+    }
+
     Box(Modifier.pullRefresh(pullState)) {
         Column(Modifier.fillMaxSize()) {
-            TabRow(selectedTabIndex = section.ordinal, containerColor = InvictusBrand.NavySurface) {
+            TabRow(
+                selectedTabIndex = pagerState.currentPage,
+                containerColor = InvictusBrand.Sidebar,
+                contentColor = InvictusBrand.Accent,
+            ) {
                 Tab(
-                    selected = section == ActivitySection.Digest,
-                    onClick = { onSectionChange(ActivitySection.Digest) },
-                    text = { Text("Today") }
+                    selected = pagerState.currentPage == ActivitySection.Digest.ordinal,
+                    onClick = {
+                        onSectionChange(ActivitySection.Digest)
+                        coroutineScope.launch { pagerState.animateScrollToPage(ActivitySection.Digest.ordinal) }
+                    },
+                    text = { Text("Today") },
                 )
                 Tab(
-                    selected = section == ActivitySection.Log,
-                    onClick = { onSectionChange(ActivitySection.Log) },
-                    text = { Text("Agent log") }
+                    selected = pagerState.currentPage == ActivitySection.Log.ordinal,
+                    onClick = {
+                        onSectionChange(ActivitySection.Log)
+                        coroutineScope.launch { pagerState.animateScrollToPage(ActivitySection.Log.ordinal) }
+                    },
+                    text = { Text("Agent log") },
                 )
                 Tab(
-                    selected = section == ActivitySection.Approvals,
-                    onClick = { onSectionChange(ActivitySection.Approvals) },
-                    text = { Text("Approvals") }
+                    selected = pagerState.currentPage == ActivitySection.Approvals.ordinal,
+                    onClick = {
+                        onSectionChange(ActivitySection.Approvals)
+                        coroutineScope.launch { pagerState.animateScrollToPage(ActivitySection.Approvals.ordinal) }
+                    },
+                    text = { Text("Approvals") },
                 )
             }
 
-            when (section) {
-                ActivitySection.Digest -> DigestSection(
-                    loadingDigest = loadingDigest,
-                    digest = digest,
-                    loadingCosts = loadingCosts,
-                    costs = costs,
-                    onRefreshCosts = onRefreshCosts,
-                    onSetCostLimits = onSetCostLimits,
-                    savingCostLimits = savingCostLimits,
-                )
-                ActivitySection.Log -> LogSection(workflowLog, logFilter, onLogFilterChange)
-                ActivitySection.Approvals -> ApprovalsSection(
-                    loadingApprovals, approvals, approvingIds, onApprove
-                )
+            HorizontalPager(
+                state = pagerState,
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) { page ->
+                when (sections[page]) {
+                    ActivitySection.Digest -> DigestSection(
+                        loadingDigest = loadingDigest,
+                        digest = digest,
+                        loadingCosts = loadingCosts,
+                        costs = costs,
+                        onRefreshCosts = onRefreshCosts,
+                        onSetCostLimits = onSetCostLimits,
+                        savingCostLimits = savingCostLimits,
+                    )
+                    ActivitySection.Log -> LogSection(workflowLog, logFilter, onLogFilterChange)
+                    ActivitySection.Approvals -> Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ApprovalsSection(
+                            loadingApprovals, approvals, approvingIds, denyingIds, onApprove, onDeny
+                        )
+                        DraftsSection(
+                            drafts = outboundDrafts,
+                            loading = loadingDrafts,
+                            busyIds = busyDraftIds,
+                            isPaired = isPairedForDrafts,
+                            onRefresh = onRefreshDrafts,
+                            onApprove = onApproveDraft,
+                            onReject = onRejectDraft,
+                            onCreateSample = onCreateSampleDraft,
+                        )
+                    }
+                }
             }
         }
         PullRefreshIndicator(refreshing, pullState, Modifier.align(Alignment.TopCenter))
@@ -281,7 +355,11 @@ private fun LogSection(
         if (filtered.isNotEmpty()) listState.animateScrollToItem(filtered.lastIndex)
     }
 
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -363,7 +441,9 @@ private fun ApprovalsSection(
     loading: Boolean,
     items: List<PendingApprovalItem>,
     approvingIds: Set<String>,
+    denyingIds: Set<String>,
     onApprove: (PendingApprovalItem) -> Unit,
+    onDeny: (PendingApprovalItem) -> Unit,
 ) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (loading && items.isEmpty()) {
@@ -374,7 +454,9 @@ private fun ApprovalsSection(
             EmptyStateCard("No pending approvals", "Risky prompts wait here for your approval.", null, {})
         } else {
             items.forEach { item ->
-                val busy = approvingIds.contains(item.taskId)
+                val approving = approvingIds.contains(item.taskId)
+                val denying = denyingIds.contains(item.taskId)
+                val busy = approving || denying
                 InvictusCard {
                     InvictusStatusChip(
                         label = "Requires approval",
@@ -397,12 +479,24 @@ private fun ApprovalsSection(
                             color = InvictusBrand.Muted.copy(alpha = 0.6f),
                         )
                     }
-                    InvictusPrimaryButton(
-                        onClick = { onApprove(item) },
-                        enabled = !busy,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(if (busy) "Approving…" else "Approve")
+                        InvictusSecondaryButton(
+                            onClick = { onDeny(item) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (denying) "Denying…" else "Deny")
+                        }
+                        InvictusPrimaryButton(
+                            onClick = { onApprove(item) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (approving) "Approving…" else "Approve")
+                        }
                     }
                 }
             }

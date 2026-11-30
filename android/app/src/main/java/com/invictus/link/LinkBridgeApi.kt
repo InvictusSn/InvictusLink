@@ -5,9 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -81,6 +79,7 @@ internal data class UpdateInfo(
     val versionCode: Int,
     val versionName: String,
     val apkUrl: String,
+    val sha256: String? = null,
 )
 
 internal data class NotifyableBridgeEvent(
@@ -104,91 +103,8 @@ private data class CreateTaskResponse(
     val requiresApproval: Boolean,
 )
 
-internal suspend fun submitAndWait(
-    baseUrl: String,
-    prompt: String,
-    projectId: String?,
-    token: String?,
-    onStatus: (String) -> Unit,
-    onPartial: (String) -> Unit = {},
-    attachments: List<String> = emptyList(),
-    onTaskCreated: (String) -> Unit = {},
-    onTaskMeta: (routingNote: String?, usage: TokenUsage?) -> Unit = { _, _ -> },
-    onApprovalRequired: () -> Unit = {},
-): String {
-    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val created = withNetworkRetry {
-        createTask(normalizedBaseUrl, prompt, projectId, token, attachments)
-    }
-    val taskId = created.taskId
-    withContext(Dispatchers.Main) { onTaskCreated(taskId) }
-    var approvalNotified = false
-    var consecutivePollFailures = 0
-    repeat(660) {
-        val task = try {
-            withNetworkRetry { getTask(normalizedBaseUrl, taskId, token) }.also {
-                consecutivePollFailures = 0
-            }
-        } catch (error: Exception) {
-            if (isTaskMissingOnBridge(error)) {
-                throw TaskFinishedException("error", BRIDGE_RESTART_TASK_ERROR, null)
-            }
-            consecutivePollFailures += 1
-            if (consecutivePollFailures >= 3) {
-                val lastTask = runCatching {
-                    getTask(normalizedBaseUrl, taskId, token)
-                }.getOrNull()
-                when (lastTask?.status) {
-                    "completed" -> return lastTask.output ?: "(No output)"
-                    "error" -> throw TaskFinishedException(
-                        "error",
-                        lastTask.error,
-                        lastTask.output,
-                    )
-                }
-                throw RuntimeException(
-                    "Lost connection to PC while waiting for the agent. " +
-                        "Your prompt may still be running — check History in a minute.",
-                    error,
-                )
-            }
-            withContext(Dispatchers.Main) {
-                onStatus("Reconnecting… ($consecutivePollFailures/3)")
-            }
-            delay(2000)
-            return@repeat
-        }
-        if (!task.routingNote.isNullOrBlank() || task.usage != null) {
-            withContext(Dispatchers.Main) {
-                onTaskMeta(task.routingNote, task.usage)
-            }
-        }
-        when (task.status) {
-            "awaiting_approval" -> {
-                if (!approvalNotified) {
-                    approvalNotified = true
-                    withContext(Dispatchers.Main) {
-                        onStatus("Waiting for approval")
-                        onApprovalRequired()
-                    }
-                }
-            }
-            "queued" -> withContext(Dispatchers.Main) { onStatus("Queued") }
-            "running" -> {
-                val partial = task.output
-                withContext(Dispatchers.Main) {
-                    onStatus("Running")
-                    if (!partial.isNullOrBlank()) onPartial(partial)
-                }
-            }
-            "completed" -> return task.output ?: "(No output)"
-            "error" -> throw TaskFinishedException("error", task.error, task.output)
-            else -> withContext(Dispatchers.Main) { onStatus(task.status) }
-        }
-        delay(1000)
-    }
-    throw RuntimeException("Timed out waiting for task")
-}
+internal fun encodePathSegment(segment: String): String =
+    java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
 internal suspend fun createPhoneTask(
     baseUrl: String,
@@ -241,7 +157,7 @@ internal fun fetchTask(baseUrl: String, taskId: String, token: String?): TaskRes
 
 internal fun cancelTask(baseUrl: String, taskId: String, token: String?) {
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/tasks/$taskId/cancel"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/tasks/${encodePathSegment(taskId)}/cancel"
     val response = LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
     if (response.code !in 200..299) {
         val err = runCatching { JSONObject(response.body).optString("error") }
@@ -252,7 +168,8 @@ internal fun cancelTask(baseUrl: String, taskId: String, token: String?) {
 }
 
 private fun getTask(baseUrl: String, taskId: String, token: String?): TaskResponse {
-    val url = "${baseUrl.trimEnd('/')}/tasks/$taskId"
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/tasks/${encodePathSegment(taskId)}"
     val response = LinkHttp.get(url, token)
     if (response.code !in 200..299) {
         throw RuntimeException("Get task failed (${response.code}): ${response.body}")
@@ -361,7 +278,7 @@ internal fun deleteLinkSession(
     sessionId: String,
 ) {
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/api/sessions/$sessionId"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/sessions/${encodePathSegment(sessionId)}"
     val response = LinkHttp.delete(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
     if (response.code !in 200..299) {
         val err = runCatching { JSONObject(response.body).optString("error") }
@@ -378,7 +295,7 @@ internal fun renameLinkSession(
     name: String,
 ): ProjectInfo {
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/api/sessions/$sessionId"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/sessions/${encodePathSegment(sessionId)}"
     val body = JSONObject().put("name", name.trim()).toString()
     val response = LinkHttp.patchJson(url, body, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
     if (response.code !in 200..299) {
@@ -404,15 +321,14 @@ internal fun uploadAttachment(
     projectId: String?,
     attachment: PendingAttachment,
 ): String {
-    val bytes = context.contentResolver.openInputStream(attachment.uri)?.use { it.readBytes() }
-        ?: throw RuntimeException("Could not read ${attachment.name}")
-    if (bytes.isEmpty()) throw RuntimeException("${attachment.name} is empty")
-    if (bytes.size > ATTACHMENT_MAX_BYTES) {
+    val prepared = prepareAttachmentBytes(context, attachment)
+    if (prepared.bytes.isEmpty()) throw RuntimeException("${attachment.name} is empty")
+    if (prepared.bytes.size > ATTACHMENT_MAX_BYTES) {
         throw RuntimeException("${attachment.name} is larger than 25 MB")
     }
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
     val query = buildString {
-        append("name=").append(java.net.URLEncoder.encode(attachment.name, "UTF-8"))
+        append("name=").append(java.net.URLEncoder.encode(prepared.uploadName, "UTF-8"))
         if (!projectId.isNullOrBlank()) {
             append("&projectId=").append(java.net.URLEncoder.encode(projectId, "UTF-8"))
         }
@@ -420,11 +336,11 @@ internal fun uploadAttachment(
     val url = "${normalizedBaseUrl.trimEnd('/')}/api/attachments?$query"
     val response = LinkHttp.postBytes(
         url = url,
-        bytes = bytes,
+        bytes = prepared.bytes,
         contentType = "application/octet-stream",
         token = token,
-        connectTimeoutMs = 15000,
-        readTimeoutMs = 60000,
+        connectTimeoutMs = 8000,
+        readTimeoutMs = 45000,
     )
     if (response.code !in 200..299) {
         val err = runCatching { JSONObject(response.body).optString("error") }
@@ -438,6 +354,55 @@ internal fun uploadAttachment(
     val path = json.optString("path", "")
     if (path.isBlank()) throw RuntimeException("Upload returned no path")
     return path
+}
+
+private data class PreparedAttachment(val bytes: ByteArray, val uploadName: String)
+
+/**
+ * Shrink camera/gallery images before upload so dumping into attachments/ is fast
+ * over VPN. Non-images pass through unchanged.
+ */
+private fun prepareAttachmentBytes(context: Context, attachment: PendingAttachment): PreparedAttachment {
+    val raw = context.contentResolver.openInputStream(attachment.uri)?.use { it.readBytes() }
+        ?: throw RuntimeException("Could not read ${attachment.name}")
+    if (!attachment.isImage || raw.size <= 350_000) {
+        return PreparedAttachment(raw, attachment.name)
+    }
+    return runCatching {
+        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)
+        val maxEdge = 1600
+        var sample = 1
+        val srcW = opts.outWidth.coerceAtLeast(1)
+        val srcH = opts.outHeight.coerceAtLeast(1)
+        while (srcW / sample > maxEdge * 2 || srcH / sample > maxEdge * 2) {
+            sample *= 2
+        }
+        val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOpts)
+            ?: return@runCatching PreparedAttachment(raw, attachment.name)
+        val scale = minOf(1f, maxEdge.toFloat() / maxOf(bitmap.width, bitmap.height))
+        val scaled = if (scale < 0.999f) {
+            android.graphics.Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true,
+            ).also { if (it !== bitmap) bitmap.recycle() }
+        } else {
+            bitmap
+        }
+        val out = java.io.ByteArrayOutputStream()
+        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+        scaled.recycle()
+        val compressed = out.toByteArray()
+        if (compressed.isEmpty() || compressed.size >= raw.size) {
+            PreparedAttachment(raw, attachment.name)
+        } else {
+            val base = attachment.name.substringBeforeLast('.', attachment.name)
+            PreparedAttachment(compressed, "$base.jpg")
+        }
+    }.getOrElse { PreparedAttachment(raw, attachment.name) }
 }
 
 private fun parseProviderInfo(item: JSONObject): AiProviderInfo {
@@ -468,6 +433,7 @@ internal fun fetchAiProviders(baseUrl: String, token: String): ProvidersListResu
     val json = JSONObject(response.body)
     val arr = json.optJSONArray("providers") ?: return ProvidersListResult(emptyList(), "manual")
     val routingMode = json.optString("routingMode", "manual").ifBlank { "manual" }
+    val lanDiscoverEnabled = json.optBoolean("lanDiscoverEnabled", false)
     val providers = buildList {
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
@@ -475,7 +441,92 @@ internal fun fetchAiProviders(baseUrl: String, token: String): ProvidersListResu
             if (info.id.isNotBlank()) add(info)
         }
     }
-    return ProvidersListResult(providers = providers, routingMode = routingMode)
+    return ProvidersListResult(
+        providers = providers,
+        routingMode = routingMode,
+        lanDiscoverEnabled = lanDiscoverEnabled,
+    )
+}
+
+internal fun setLanDiscoverEnabled(baseUrl: String, token: String, enabled: Boolean) {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/lan-discover"
+    val body = JSONObject().put("enabled", enabled).toString()
+    val response = LinkHttp.postJson(url, body, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        if (response.code == 404) {
+            throw RuntimeException("Bridge needs an update for LAN discover — restart Link Bridge on the PC")
+        }
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "LAN discover update failed (${response.code})")
+    }
+}
+
+internal fun startLocalDiscover(baseUrl: String, token: String): DiscoverStatusResult {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/discover/start"
+    val response = LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Discover start failed (${response.code})")
+    }
+    return parseDiscoverStatus(response.body)
+}
+
+internal fun stopLocalDiscover(baseUrl: String, token: String): DiscoverStatusResult {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/discover/stop"
+    val response = LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Discover stop failed (${response.code})")
+    }
+    return parseDiscoverStatus(response.body)
+}
+
+internal fun fetchLocalDiscover(baseUrl: String, token: String): DiscoverStatusResult {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/discover"
+    val response = LinkHttp.get(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Discover status failed (${response.code})")
+    }
+    return parseDiscoverStatus(response.body)
+}
+
+private fun parseDiscoverStatus(body: String): DiscoverStatusResult {
+    val json = JSONObject(body)
+    val arr = json.optJSONArray("results")
+    val results = buildList {
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                add(
+                    DiscoveredLocalServer(
+                        type = item.optString("type", ""),
+                        baseUrl = item.optString("baseUrl", ""),
+                        label = item.optString("label", ""),
+                        local = item.optBoolean("local", false),
+                    ),
+                )
+            }
+        }
+    }
+    return DiscoverStatusResult(
+        lanDiscoverEnabled = json.optBoolean("lanDiscoverEnabled", false),
+        scanning = json.optBoolean("scanning", false),
+        results = results.filter { it.baseUrl.isNotBlank() },
+        error = json.optString("error", "").takeIf { it.isNotBlank() },
+    )
 }
 
 internal fun setRoutingMode(baseUrl: String, token: String, auto: Boolean) {
@@ -494,7 +545,7 @@ internal fun setRoutingMode(baseUrl: String, token: String, auto: Boolean) {
 internal fun resetGrokThread(baseUrl: String, token: String, projectId: String) {
     if (projectId.isBlank()) return
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/api/grok-threads/$projectId/reset"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/grok-threads/${encodePathSegment(projectId)}/reset"
     val response = LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
     if (response.code !in 200..299) {
         val err = runCatching { JSONObject(response.body).optString("error") }
@@ -539,7 +590,7 @@ internal fun addAiProvider(
 
 internal fun deleteAiProvider(baseUrl: String, token: String, providerId: String) {
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/$providerId"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/${encodePathSegment(providerId)}"
     val response = LinkHttp.delete(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
     if (response.code !in 200..299) {
         val err = runCatching { JSONObject(response.body).optString("error") }
@@ -550,13 +601,57 @@ internal fun deleteAiProvider(baseUrl: String, token: String, providerId: String
 
 internal fun activateAiProvider(baseUrl: String, token: String, providerId: String) {
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/$providerId/activate"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/${encodePathSegment(providerId)}/activate"
     val response = LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
     if (response.code !in 200..299) {
         val err = runCatching { JSONObject(response.body).optString("error") }
             .getOrNull()?.takeIf { it.isNotBlank() }
         throw RuntimeException(err ?: "Switch provider failed (${response.code})")
     }
+}
+
+internal fun testAiProvider(baseUrl: String, token: String, providerId: String): ProviderTestResult {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/${encodePathSegment(providerId)}/test"
+    val response = LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 12000, readTimeoutMs = 15000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Provider test failed (${response.code})")
+    }
+    val json = JSONObject(response.body)
+    return ProviderTestResult(
+        ok = json.optBoolean("ok", false),
+        detail = json.optString("detail", ""),
+    )
+}
+
+internal fun updateAiProvider(
+    baseUrl: String,
+    token: String,
+    providerId: String,
+    label: String? = null,
+    apiKey: String? = null,
+    providerBaseUrl: String? = null,
+    model: String? = null,
+): AiProviderInfo {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/providers/${encodePathSegment(providerId)}"
+    val body = JSONObject().apply {
+        if (label != null) put("label", label.trim())
+        if (!apiKey.isNullOrBlank()) put("apiKey", apiKey.trim())
+        if (providerBaseUrl != null) put("baseUrl", providerBaseUrl.trim())
+        if (model != null) put("model", model.trim())
+    }.toString()
+    val response = LinkHttp.patchJson(url, body, token, connectTimeoutMs = 10000, readTimeoutMs = 10000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Update provider failed (${response.code})")
+    }
+    val json = JSONObject(response.body)
+    val obj = json.optJSONObject("provider") ?: throw RuntimeException("Update provider returned no provider")
+    return parseProviderInfo(obj)
 }
 
 internal fun resolveApkUrl(baseUrl: String, manifestApkUrl: String): String {
@@ -578,11 +673,28 @@ internal fun checkForUpdate(baseUrl: String): UpdateInfo {
     val versionCode = json.optInt("versionCode", 0)
     val versionName = json.optString("versionName", "unknown")
     val manifestApkUrl = json.optString("apkUrl", "")
+    val sha256 = json.optString("sha256", "")
+        .trim()
+        .lowercase()
+        .takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }
     if (versionCode <= 0 || manifestApkUrl.isBlank()) {
         throw RuntimeException("Invalid update manifest")
     }
     val apkUrl = resolveApkUrl(baseUrl, manifestApkUrl)
-    return UpdateInfo(versionCode, versionName, apkUrl)
+    return UpdateInfo(versionCode, versionName, apkUrl, sha256)
+}
+
+internal fun computeFileSha256(file: File): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buf = ByteArray(8192)
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            digest.update(buf, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 internal fun readApkVersionCode(context: Context, apkFile: File): Int {
@@ -598,7 +710,12 @@ internal fun readApkVersionCode(context: Context, apkFile: File): Int {
     }
 }
 
-internal fun downloadAndInstallUpdate(context: Context, apkUrl: String, currentVersionCode: Int) {
+internal fun downloadAndInstallUpdate(
+    context: Context,
+    apkUrl: String,
+    currentVersionCode: Int,
+    expectedSha256: String? = null,
+) {
     if (apkUrl.isBlank()) {
         throw RuntimeException("No update URL")
     }
@@ -610,13 +727,26 @@ internal fun downloadAndInstallUpdate(context: Context, apkUrl: String, currentV
         readTimeoutMs = 120000,
     )
     if (response.code !in 200..299) {
+        cacheFile.delete()
         throw RuntimeException("Download failed (${response.code})")
     }
     if (cacheFile.length() < 1024L) {
+        cacheFile.delete()
         throw RuntimeException("Downloaded APK is too small")
+    }
+    val normalizedExpected = expectedSha256?.trim()?.lowercase()
+    if (!normalizedExpected.isNullOrBlank()) {
+        val actualSha256 = computeFileSha256(cacheFile)
+        if (actualSha256 != normalizedExpected) {
+            cacheFile.delete()
+            throw RuntimeException(
+                "Update integrity check failed (SHA-256 mismatch). Download aborted.",
+            )
+        }
     }
     val downloadedCode = readApkVersionCode(context, cacheFile)
     if (downloadedCode <= currentVersionCode) {
+        cacheFile.delete()
         throw RuntimeException(
             "Downloaded APK is v$downloadedCode but this device is v$currentVersionCode. " +
                 "Your PC bridge may be serving an old file — restart the bridge and publish again.",
@@ -630,6 +760,108 @@ internal fun downloadAndInstallUpdate(context: Context, apkUrl: String, currentV
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(installIntent)
+}
+
+internal sealed class PairingQrResult {
+    data class OneTimeTicket(val baseUrl: String, val ticket: String) : PairingQrResult()
+    data class UrlOnly(val baseUrl: String) : PairingQrResult()
+    data object Invalid : PairingQrResult()
+}
+
+internal class PairingTicketExpiredException(message: String) : RuntimeException(message)
+
+private val PAIRING_TICKET_RE = Regex("^[A-Za-z0-9_-]{16,128}$")
+
+private fun validatePairingOriginUrl(rawUrl: String): String? {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty() || trimmed.length > 2048) return null
+    if (trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
+    val lower = trimmed.lowercase()
+    if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
+    return runCatching {
+        val uri = URI(trimmed)
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        if (uri.rawUserInfo != null) return null
+        val authority = uri.rawAuthority ?: return null
+        if (authority.contains('@')) return null
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+        val port = uri.port
+        if (port > 0) "$scheme://$host:$port" else "$scheme://$host"
+    }.getOrNull()
+}
+
+internal fun parsePairingQrPayload(raw: String): PairingQrResult {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.length > 4096) return PairingQrResult.Invalid
+    if (trimmed.any { it.isISOControl() || it.isWhitespace() }) return PairingQrResult.Invalid
+
+    if (trimmed.startsWith("invictuslink://", ignoreCase = true)) {
+        return runCatching {
+            val uri = URI(trimmed)
+            if (!uri.scheme.equals("invictuslink", ignoreCase = true)) return PairingQrResult.Invalid
+            if (!uri.host.equals("pair", ignoreCase = true)) return PairingQrResult.Invalid
+            val rawQuery = uri.rawQuery ?: return PairingQrResult.Invalid
+            var urlParam: String? = null
+            var ticketParam: String? = null
+            for (part in rawQuery.split("&")) {
+                if (part.isEmpty()) continue
+                val eq = part.indexOf('=')
+                if (eq <= 0) continue
+                val key = java.net.URLDecoder.decode(part.substring(0, eq), "UTF-8")
+                val value = java.net.URLDecoder.decode(part.substring(eq + 1), "UTF-8")
+                when (key) {
+                    "url" -> urlParam = value
+                    "ticket" -> ticketParam = value
+                }
+            }
+            val validUrl = urlParam?.let(::validatePairingOriginUrl) ?: return PairingQrResult.Invalid
+            val ticket = ticketParam?.trim() ?: return PairingQrResult.Invalid
+            if (!PAIRING_TICKET_RE.matches(ticket)) return PairingQrResult.Invalid
+            PairingQrResult.OneTimeTicket(validUrl, ticket)
+        }.getOrElse { PairingQrResult.Invalid }
+    }
+
+    val legacyUrl = validatePairingOriginUrl(trimmed)
+    return if (legacyUrl != null) PairingQrResult.UrlOnly(legacyUrl) else PairingQrResult.Invalid
+}
+
+internal fun pairSessionWithTicket(
+    baseUrl: String,
+    ticket: String,
+    currentVersionCode: Int,
+): SessionInfo {
+    val cleanTicket = ticket.trim()
+    if (!PAIRING_TICKET_RE.matches(cleanTicket)) {
+        throw PairingTicketExpiredException("QR code expired — tap Regenerate QR on your PC and scan again.")
+    }
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/auth/pair-ticket"
+    val body = JSONObject().put("ticket", cleanTicket).toString()
+    val response = LinkHttp.postJson(url, body)
+    if (response.code == 401) {
+        throw PairingTicketExpiredException("QR code expired — tap Regenerate QR on your PC and scan again.")
+    }
+    if (response.code == 429) {
+        val retryAfter = runCatching { JSONObject(response.body).optInt("retryAfterSec", 0) }.getOrDefault(0)
+        val suffix = if (retryAfter > 0) " Try again in ${retryAfter}s." else ""
+        throw RuntimeException("Too many failed pairing attempts.$suffix")
+    }
+    if (response.code !in 200..299) {
+        throw RuntimeException("Pairing failed (${response.code}): ${response.body}")
+    }
+    val json = JSONObject(response.body)
+    val sessionToken = json.optString("sessionToken", "")
+    val expiresAt = json.optLong("expiresAt", 0L)
+    if (sessionToken.isBlank() || expiresAt <= 0L) {
+        throw RuntimeException("Invalid pairing response")
+    }
+    return SessionInfo(
+        token = sessionToken,
+        expiresAtMs = expiresAt,
+        startedAtMs = System.currentTimeMillis(),
+        appVersionCode = currentVersionCode,
+    )
 }
 
 internal fun pairSession(baseUrl: String, bridgeToken: String, currentVersionCode: Int): SessionInfo {
@@ -655,6 +887,13 @@ internal fun pairSession(baseUrl: String, bridgeToken: String, currentVersionCod
         startedAtMs = System.currentTimeMillis(),
         appVersionCode = currentVersionCode,
     )
+}
+
+internal fun revokeSessionOnBridge(baseUrl: String, token: String) {
+    if (baseUrl.isBlank() || token.isBlank()) return
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/auth/logout"
+    LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 5000, readTimeoutMs = 5000)
 }
 
 internal fun fetchPendingApprovals(baseUrl: String, token: String): List<PendingApprovalItem> {
@@ -683,10 +922,19 @@ internal fun fetchPendingApprovals(baseUrl: String, token: String): List<Pending
 
 internal fun approvePendingTask(baseUrl: String, token: String, taskId: String) {
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/admin/pending-approvals/$taskId/approve"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/admin/pending-approvals/${encodePathSegment(taskId)}/approve"
     val response = LinkHttp.postEmptyJson(url, token)
     if (response.code !in 200..299) {
         throw RuntimeException("Approve failed (${response.code}): ${response.body}")
+    }
+}
+
+internal fun denyPendingTask(baseUrl: String, token: String, taskId: String) {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/admin/pending-approvals/${encodePathSegment(taskId)}/deny"
+    val response = LinkHttp.postEmptyJson(url, token)
+    if (response.code !in 200..299) {
+        throw RuntimeException("Deny failed (${response.code}): ${response.body}")
     }
 }
 
@@ -822,33 +1070,9 @@ internal fun startBuildApk(baseUrl: String, token: String?) {
     }
 }
 
-internal suspend fun triggerBuildAndWait(
-    baseUrl: String,
-    token: String?,
-    onStatus: (String) -> Unit,
-) {
-    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    withContext(Dispatchers.IO) { startBuildApk(normalizedBaseUrl, token) }
-
-    repeat(240) {
-        val info = withContext(Dispatchers.IO) { getBuildStatus(normalizedBaseUrl, token) }
-        when (info.status) {
-            "idle" -> withContext(Dispatchers.Main) { onStatus("Build status: idle") }
-            "running" ->
-                withContext(Dispatchers.Main) {
-                    onStatus("Building... ${info.lastOutput.takeLast(140)}")
-                }
-            "completed" -> return
-            "error" -> throw RuntimeException(info.error ?: "Build failed")
-            else -> withContext(Dispatchers.Main) { onStatus("Build status: ${info.status}") }
-        }
-        delay(1500)
-    }
-    throw RuntimeException("Build timed out")
-}
-
 internal fun getBuildStatus(baseUrl: String, token: String?): BuildJobInfo {
-    val url = "${baseUrl.trimEnd('/')}/admin/build-apk/status"
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/admin/build-apk/status"
     val response = LinkHttp.get(url, token)
     if (response.code !in 200..299) {
         throw RuntimeException("Build status failed (${response.code}): ${response.body}")

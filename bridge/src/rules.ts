@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { isStrictlyInsideRoot } from "./bridgeProjects.js";
 
 export type RuleScope = "global" | "provider" | "project";
 
@@ -120,10 +121,28 @@ export function deleteRule(id: string): boolean {
   return true;
 }
 
+function hasHiddenPathSegment(relPath: string): boolean {
+  return relPath
+    .split(/[\\/]+/)
+    .some((seg) => seg === "." || seg === ".." || seg.startsWith("."));
+}
+
+/** Read at most maxChars worth of UTF-8 text without loading huge files into RAM. */
+function readBoundedUtf8(filePath: string, maxChars: number): string {
+  const maxBytes = maxChars * 4;
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead).toString("utf-8").slice(0, maxChars);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function isInsideVault(candidate: string): boolean {
   if (!VAULT_PATH) return false;
-  const relative = path.relative(path.resolve(VAULT_PATH), path.resolve(candidate));
-  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  return isStrictlyInsideRoot(candidate, VAULT_PATH);
 }
 
 /** Filename → vault-relative path index, cached briefly to keep prompts fast. */
@@ -143,11 +162,11 @@ function getVaultIndex(): Map<string, string> {
       return;
     }
     for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
+      if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         walk(path.join(dir, entry.name), childRel);
-      } else if (entry.name.toLowerCase().endsWith(".md")) {
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
         const key = entry.name.slice(0, -3).toLowerCase();
         if (!byName.has(key)) byName.set(key, childRel);
       }
@@ -158,36 +177,44 @@ function getVaultIndex(): Map<string, string> {
   return byName;
 }
 
-/** Resolve a note reference (relative path or bare note name) to vault content. */
+/** Resolve a markdown note reference (relative path or bare note name) safely inside VAULT_PATH. */
 function readVaultNote(ref: string): { path: string; content: string } | undefined {
   if (!VAULT_PATH) return undefined;
   const cleaned = ref.replace(/\\/g, "/").replace(/^\/+/, "").trim();
-  if (!cleaned) return undefined;
-  const candidates = [cleaned, `${cleaned}.md`];
-  for (const candidate of candidates) {
-    const abs = path.join(VAULT_PATH, candidate);
-    if (!isInsideVault(abs)) continue;
+  if (!cleaned || cleaned.includes("\0") || hasHiddenPathSegment(cleaned)) return undefined;
+
+  const tryReadMd = (relCandidate: string): { path: string; content: string } | undefined => {
+    if (!relCandidate.toLowerCase().endsWith(".md") || hasHiddenPathSegment(relCandidate)) {
+      return undefined;
+    }
+    const abs = path.join(VAULT_PATH, relCandidate);
+    if (!isInsideVault(abs)) return undefined;
     try {
-      const stat = fs.statSync(abs);
+      if (fs.lstatSync(abs).isSymbolicLink()) return undefined;
+      const realVault = fs.realpathSync(VAULT_PATH);
+      const realAbs = fs.realpathSync(abs);
+      if (!isInsideVault(realAbs) || !realAbs.toLowerCase().endsWith(".md")) return undefined;
+      const realRel = path.relative(realVault, realAbs).replace(/\\/g, "/");
+      if (hasHiddenPathSegment(realRel)) return undefined;
+      const stat = fs.statSync(realAbs);
       if (stat.isFile()) {
-        const content = fs.readFileSync(abs, "utf-8").slice(0, NOTE_MAX_CHARS);
-        return { path: candidate, content };
+        return { path: relCandidate, content: readBoundedUtf8(realAbs, NOTE_MAX_CHARS) };
       }
     } catch {
       // Try next candidate.
     }
+    return undefined;
+  };
+
+  const candidates = cleaned.toLowerCase().endsWith(".md") ? [cleaned] : [`${cleaned}.md`];
+  for (const candidate of candidates) {
+    const found = tryReadMd(candidate);
+    if (found) return found;
   }
   // Bare note name — look it up in the vault index.
   const fromIndex = getVaultIndex().get(cleaned.toLowerCase().replace(/\.md$/, ""));
   if (fromIndex) {
-    try {
-      const content = fs
-        .readFileSync(path.join(VAULT_PATH, fromIndex), "utf-8")
-        .slice(0, NOTE_MAX_CHARS);
-      return { path: fromIndex, content };
-    } catch {
-      return undefined;
-    }
+    return tryReadMd(fromIndex);
   }
   return undefined;
 }
@@ -227,7 +254,9 @@ export function buildRulesContext(
   });
   if (rules.length === 0) return { block: "", ruleCount: 0 };
 
-  const lines: string[] = ["[Standing rules from the user — follow these on every reply]"];
+  const lines: string[] = [
+    "[Standing system prompts / instructions from the user — follow these on every reply]",
+  ];
   const noteRefs: string[] = [];
   for (const rule of rules) {
     lines.push(`- ${rule.title}: ${rule.text}`);

@@ -11,6 +11,9 @@ import { registerQrRoutes } from "./routes/qrRoutes.js";
 import { registerRuleRoutes } from "./routes/ruleRoutes.js";
 import { registerCostRoutes } from "./routes/costRoutes.js";
 import { registerExportRoutes } from "./routes/exportRoutes.js";
+import { registerMemoryRoutes } from "./routes/memoryRoutes.js";
+import { registerDraftRoutes } from "./routes/draftRoutes.js";
+import { registerImageRoutes } from "./routes/imageRoutes.js";
 
 export function registerRoutes(app: express.Application) {
   registerDownloadRoutes(app);
@@ -25,4 +28,7 @@ export function registerRoutes(app: express.Application) {
   registerRuleRoutes(app);
   registerCostRoutes(app);
   registerExportRoutes(app);
+  registerMemoryRoutes(app);
+  registerDraftRoutes(app);
+  registerImageRoutes(app);
 }

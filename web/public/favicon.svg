@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="Invictus Link">
+  <rect width="64" height="64" rx="14" fill="#0B0F17"/>
+  <circle cx="32" cy="32" r="22" fill="#101829" stroke="#6678F2" stroke-width="2.2" opacity="0.92"/>
+  <path d="M12.2 44.5 A25.5 25.5 0 0 1 24 8.2" stroke="#E09F4B" stroke-width="2.2" stroke-linecap="round"/>
+  
+  <path d="M25 23 A9 9 0 1 0 25 41" stroke="#E2E8F5" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M39 23 A9 9 0 1 1 39 41" stroke="#E2E8F5" stroke-width="3.6" stroke-linecap="round"/>
+  <line x1="25" y1="32" x2="39" y2="32" stroke="#6678F2" stroke-width="3.4" stroke-linecap="round"/>
+  <circle cx="24" cy="32" r="2.2" fill="#F2F5FC"/>
+  <circle cx="40" cy="32" r="2.2" fill="#F2F5FC"/>
+</svg>

@@ -1,17 +1,30 @@
 import { appendUpdateLog, now, queue, tasks } from "./bridgeState.js";
 
-type TaskCancelHandle = {
+export type TaskCancelHandle = {
   cancel: () => Promise<void>;
 };
 
-const activeCancels = new Map<string, TaskCancelHandle>();
+const activeCancels = new Map<string, Set<TaskCancelHandle>>();
 
-export function registerTaskCancel(taskId: string, handle: TaskCancelHandle) {
-  activeCancels.set(taskId, handle);
+export function registerTaskCancel(taskId: string, handle: TaskCancelHandle): () => void {
+  let set = activeCancels.get(taskId);
+  if (!set) {
+    set = new Set();
+    activeCancels.set(taskId, set);
+  }
+  set.add(handle);
+  return () => unregisterTaskCancel(taskId, handle);
 }
 
-export function unregisterTaskCancel(taskId: string) {
-  activeCancels.delete(taskId);
+export function unregisterTaskCancel(taskId: string, handle?: TaskCancelHandle) {
+  if (!handle) {
+    activeCancels.delete(taskId);
+    return;
+  }
+  const set = activeCancels.get(taskId);
+  if (!set) return;
+  set.delete(handle);
+  if (set.size === 0) activeCancels.delete(taskId);
 }
 
 export async function cancelTaskById(taskId: string): Promise<boolean> {
@@ -23,6 +36,7 @@ export async function cancelTaskById(taskId: string): Promise<boolean> {
     const previousStatus = task.status;
     const index = queue.indexOf(taskId);
     if (index >= 0) queue.splice(index, 1);
+    task.cancelled = true;
     task.status = "error";
     task.error = "Stopped by user.";
     task.updatedAt = now();
@@ -35,14 +49,9 @@ export async function cancelTaskById(taskId: string): Promise<boolean> {
   }
 
   if (task.status === "running") {
-    const handle = activeCancels.get(taskId);
-    if (handle) {
-      try {
-        await handle.cancel();
-      } catch {
-        // Best-effort — still mark the task stopped for the phone.
-      }
-    }
+    // Mark cancelled synchronously BEFORE awaiting cancel handles so chat/agent catch blocks
+    // immediately recognize user cancellation and cannot overwrite terminal state.
+    task.cancelled = true;
     task.status = "error";
     task.error = "Stopped by user.";
     task.updatedAt = now();
@@ -51,6 +60,17 @@ export async function cancelTaskById(taskId: string): Promise<boolean> {
       projectId: task.projectId,
       previousStatus: "running",
     });
+
+    const handles = [...(activeCancels.get(taskId) ?? [])];
+    await Promise.allSettled(
+      handles.map(async (handle) => {
+        try {
+          await handle.cancel();
+        } catch {
+          // Best-effort — task is already marked stopped for the phone.
+        }
+      }),
+    );
     return true;
   }
 

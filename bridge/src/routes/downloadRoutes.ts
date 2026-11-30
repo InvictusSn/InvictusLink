@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import type express from "express";
 import {
   APK_FILENAME,
@@ -10,11 +11,31 @@ import {
   getRequestBaseUrl,
 } from "../bridgeConfig.js";
 
+const apkHashCache = new Map<string, { mtimeMs: number; size: number; sha256: string }>();
+
+function getFileSha256(filePath: string): string | undefined {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return undefined;
+    const cached = apkHashCache.get(filePath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.sha256;
+    }
+    const hash = createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+    apkHashCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, sha256: hash });
+    return hash;
+  } catch {
+    return undefined;
+  }
+}
+
 function serveApkDownload(_req: express.Request, res: express.Response) {
   if (!fs.existsSync(APK_PATH)) {
     res.status(404).json({ error: "apk not found" });
     return;
   }
+  const sha256 = getFileSha256(APK_PATH);
+  if (sha256) res.setHeader("X-APK-SHA256", sha256);
   res.setHeader("Content-Type", "application/vnd.android.package-archive");
   res.setHeader(
     "Content-Disposition",
@@ -28,6 +49,8 @@ function servePulseApkDownload(_req: express.Request, res: express.Response) {
     res.status(404).json({ error: "pulse apk not found" });
     return;
   }
+  const sha256 = getFileSha256(PULSE_APK_PATH);
+  if (sha256) res.setHeader("X-APK-SHA256", sha256);
   res.setHeader("Content-Type", "application/vnd.android.package-archive");
   res.setHeader(
     "Content-Disposition",
@@ -50,9 +73,14 @@ export function registerDownloadRoutes(app: express.Application) {
         versionCode?: number;
         versionName?: string;
         apkUrl?: string;
+        sha256?: string;
       };
       const baseUrl = getRequestBaseUrl(req);
       manifest.apkUrl = `${baseUrl}/download/${APK_FILENAME}`;
+      const liveSha256 = getFileSha256(APK_PATH);
+      if (liveSha256) {
+        manifest.sha256 = liveSha256;
+      }
       res.json(manifest);
     } catch (err) {
       res.status(500).json({
@@ -75,9 +103,14 @@ export function registerDownloadRoutes(app: express.Application) {
         versionCode?: number;
         versionName?: string;
         apkUrl?: string;
+        sha256?: string;
       };
       const baseUrl = getRequestBaseUrl(req);
       manifest.apkUrl = `${baseUrl}/download/${PULSE_APK_FILENAME}`;
+      const liveSha256 = getFileSha256(PULSE_APK_PATH);
+      if (liveSha256) {
+        manifest.sha256 = liveSha256;
+      }
       res.json(manifest);
     } catch (err) {
       res.status(500).json({
@@ -86,5 +119,10 @@ export function registerDownloadRoutes(app: express.Application) {
     }
   });
 
-  app.get("/download/InvictusPulse.apk", servePulseApkDownload);
+  app.get("/download/CompanionApp.apk", servePulseApkDownload);
+
+  // Prevent encoded/alternate /download/* paths from falling through to express.static.
+  app.use("/download", (_req, res) => {
+    res.status(404).json({ error: "download artifact not found" });
+  });
 }

@@ -1,0 +1,12 @@
+[Unit]
+Description=Invictus hub boot recovery (WG forwarding + services)
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/invictus-pulse/pi-boot-recovery.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,9 @@
 package com.invictus.link
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,15 +19,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 
 @Composable
 fun SetupWizardOverlay(
@@ -36,8 +55,46 @@ fun SetupWizardOverlay(
     onBack: () -> Unit,
     onFinish: () -> Unit,
     onDismiss: () -> Unit,
+    pairingInProgress: Boolean = false,
+    pairingStatus: String = "",
+    onOpenTailscale: (() -> Unit)? = null,
 ) {
     val totalSteps = 3
+    val canFinish = !pairingInProgress && bridgeUrl.isNotBlank() && pairingCode.isNotBlank()
+    val context = LocalContext.current
+    var scanHint by remember { mutableStateOf("") }
+    var showPairingCode by remember { mutableStateOf(false) }
+
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val contents = result.contents?.trim()
+        if (!contents.isNullOrBlank()) {
+            if (contents.startsWith("http://") || contents.startsWith("https://")) {
+                onBridgeUrlChange(contents.trimEnd('/'))
+                scanHint = "Bridge URL filled from QR"
+            } else {
+                scanHint = "That QR doesn't look like a bridge URL"
+            }
+        }
+    }
+    val launchScan = launchScan@{
+        runCatching {
+            scanLauncher.launch(
+                ScanOptions().apply {
+                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    setPrompt("Point at the QR on your PC screen")
+                    setBeepEnabled(false)
+                    setOrientationLocked(false)
+                    setCaptureActivity(LinkQrCaptureActivity::class.java)
+                },
+            )
+        }.onFailure { scanHint = "Could not open the scanner" }
+        return@launchScan
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) launchScan() else scanHint = "Camera permission is needed to scan"
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -56,11 +113,11 @@ fun SetupWizardOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (step > 0) {
-                    InvictusTextButton(onClick = onBack) { Text("Back") }
+                    InvictusTextButton(onClick = onBack, enabled = !pairingInProgress) { Text("Back") }
                 } else {
                     Spacer(Modifier.size(48.dp))
                 }
-                InvictusTextButton(onClick = onDismiss) { Text("Skip") }
+                InvictusTextButton(onClick = onDismiss, enabled = !pairingInProgress) { Text("Skip") }
             }
 
             if (step == 0) {
@@ -82,7 +139,7 @@ fun SetupWizardOverlay(
                     )
                     Spacer(Modifier.height(24.dp))
                     Text(
-                        "Connect your phone to the Cursor agent on your PC — privately, over your own network.",
+                        "Connect your phone to your PC coding agent and AI models — privately, over your own network.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = InvictusBrand.Muted,
                     )
@@ -100,15 +157,24 @@ fun SetupWizardOverlay(
                     when (step) {
                         1 -> {
                             Text(
-                                "Install WireGuard and connect your tunnel",
+                                "Install Tailscale and connect both devices",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = InvictusBrand.White,
                             )
                             Text(
-                                "Import your phone profile from Invictus Networks (QR or .conf). If you use Tailscale instead, install and connect it first.",
+                                "Easiest path: install Tailscale on this phone and your PC, sign in with the same account, then turn it on. WireGuard is the alternative if you already have a tunnel (for example Invictus Networks).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = InvictusBrand.Muted,
                             )
+                            if (onOpenTailscale != null) {
+                                Spacer(Modifier.height(8.dp))
+                                InvictusSecondaryButton(
+                                    onClick = onOpenTailscale,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Open Tailscale")
+                                }
+                            }
                         }
                         2 -> {
                             Text(
@@ -117,7 +183,7 @@ fun SetupWizardOverlay(
                                 color = InvictusBrand.White,
                             )
                             Text(
-                                "Example: http://10.66.66.21:3003 — your PC's VPN IP on port 3003.",
+                                "Scan the QR code in Link Bridge on your PC, or enter your PC's VPN IP on port 3003 (Tailscale 100.x.x.x or WireGuard 10.66.66.x).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = InvictusBrand.Muted,
                             )
@@ -125,9 +191,35 @@ fun SetupWizardOverlay(
                                 value = bridgeUrl,
                                 onValueChange = onBridgeUrlChange,
                                 label = "PC bridge URL",
-                                placeholder = "http://10.66.66.21:3003",
+                                placeholder = "http://100.x.x.x:3003",
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                trailingIcon = {
+                                    IconButton(onClick = {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.CAMERA,
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            launchScan()
+                                        } else {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        }
+                                    }) {
+                                        Icon(
+                                            Icons.Outlined.QrCodeScanner,
+                                            contentDescription = "Scan QR code from PC",
+                                            tint = InvictusBrand.Accent,
+                                        )
+                                    }
+                                },
                             )
+                            if (scanHint.isNotBlank()) {
+                                Text(
+                                    scanHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InvictusBrand.Accent,
+                                )
+                            }
                         }
                         else -> {
                             Text(
@@ -136,7 +228,7 @@ fun SetupWizardOverlay(
                                 color = InvictusBrand.White,
                             )
                             Text(
-                                "Find BRIDGE_TOKEN in your bridge .env on your PC.",
+                                "Find BRIDGE_TOKEN in your bridge .env on your PC. Finish will pair with your PC — the code is not saved on the phone.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = InvictusBrand.Muted,
                             )
@@ -144,8 +236,28 @@ fun SetupWizardOverlay(
                                 value = pairingCode,
                                 onValueChange = onPairingCodeChange,
                                 label = "Pairing code",
-                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    autoCorrect = false,
+                                ),
+                                visualTransformation = if (showPairingCode) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showPairingCode = !showPairingCode }) {
+                                        Icon(
+                                            imageVector = if (showPairingCode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                            contentDescription = if (showPairingCode) "Hide pairing code" else "Show pairing code",
+                                            tint = InvictusBrand.TextSecondary,
+                                        )
+                                    }
+                                },
                             )
+                            if (pairingStatus.isNotBlank() && pairingStatus != "Not paired yet.") {
+                                Text(
+                                    pairingStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InvictusBrand.Muted,
+                                )
+                            }
                         }
                     }
                 }
@@ -173,10 +285,12 @@ fun SetupWizardOverlay(
             InvictusPrimaryButton(
                 onClick = if (step >= totalSteps) onFinish else onNext,
                 modifier = Modifier.fillMaxWidth(),
+                enabled = step < totalSteps || canFinish,
             ) {
                 Text(
                     when {
                         step == 0 -> "Get started"
+                        step >= totalSteps && pairingInProgress -> "Pairing…"
                         step >= totalSteps -> "Finish setup"
                         else -> "Continue"
                     },
@@ -199,6 +313,9 @@ fun SetupWizardDialog(
     onBack: () -> Unit,
     onFinish: () -> Unit,
     onDismiss: () -> Unit,
+    pairingInProgress: Boolean = false,
+    pairingStatus: String = "",
+    onOpenTailscale: (() -> Unit)? = null,
 ) = SetupWizardOverlay(
     step = step,
     bridgeUrl = bridgeUrl,
@@ -209,4 +326,7 @@ fun SetupWizardDialog(
     onBack = onBack,
     onFinish = onFinish,
     onDismiss = onDismiss,
+    pairingInProgress = pairingInProgress,
+    pairingStatus = pairingStatus,
+    onOpenTailscale = onOpenTailscale,
 )

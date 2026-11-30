@@ -12,12 +12,17 @@ import {
 } from "./providers.js";
 import { planPromptRoutes, routePrompt, type RoutePlanItem } from "./autoRouter.js";
 import { buildRulesContext } from "./rules.js";
+import { buildMemoryContext } from "./assistantMemory.js";
 import {
   appendGrokTurn,
   buildGrokRequestMessages,
   getGrokThread,
   GROK_STABLE_SYSTEM_PROMPT,
 } from "./grokThreads.js";
+import {
+  appendChatTurn,
+  buildChatThreadMessages,
+} from "./chatThreads.js";
 import {
   PROJECT_ROOT,
   TASK_TIMEOUT_MINUTES,
@@ -170,22 +175,41 @@ export function appendLinkAppUpdateHint(output: string): string {
 const RISKY_AGENT_PATTERNS: RegExp[] = [
   /\bdelete\b/,
   /\bremove\b/,
-  /\bdrop table\b/,
+  /\bremove-item\b/,
+  /\bclear-content\b/,
+  /\bunlink\b/,
+  /\bdestroy\b/,
+  /\bpurge\b/,
+  /\brm\b/,
+  /\bdel\b/,
+  /\brd\s+\/s\b/,
+  /\berase\b/,
+  /\bwipe\b/,
+  /\brmdir\b/,
+  /\bdrop\s+table\b/,
   /\btruncate\b/,
-  /\breset --hard\b/,
-  /\bformat disk\b/,
+  /\breset\b.*--hard\b/,
+  /\bgit\b.*\bclean\b/,
+  /\bformat\s+(disk|[a-z]:)\b/,
   /\bdeploy\b/,
   /\bproduction\b/,
-  /\bgit push\b/,
-  /\bpush --force\b/,
-  /\bforce push\b/,
+  /\bgit\b.*\bpush\b/,
+  /\bpush\b.*(--force|\s-f\b)/,
+  /\bforce\s+push\b/,
   /\bpublish\b/,
   /\bshutdown\b/,
   /\breboot\b/,
+  /\bstop-computer\b/,
+  /\brestart-computer\b/,
+  /\bstop-process\b/,
+  /\btaskkill\b/,
+  /\binvoke-expression\b/,
+  /\biex\b/,
+  /\bkill\b/,
 ];
 
 export function needsApproval(prompt: string): boolean {
-  const lowered = prompt.toLowerCase();
+  const lowered = prompt.toLowerCase().replace(/\s+/g, " ").trim();
   return RISKY_AGENT_PATTERNS.some((p) => p.test(lowered));
 }
 
@@ -195,10 +219,15 @@ export async function taskRequiresApproval(prompt: string): Promise<boolean> {
   const routingMode = getRoutingMode();
   if (routingMode === "auto") {
     const plans = await planPromptRoutes(prompt);
-    return plans.some(
-      (plan) =>
-        providerKind(plan.provider.type) === "agent" && needsApproval(plan.subPrompt),
-    );
+    if (plans.length > 0) {
+      return plans.some(
+        (plan) =>
+          providerKind(plan.provider.type) === "agent" && needsApproval(plan.subPrompt),
+      );
+    }
+    // Fail closed when auto planner yields empty plans and may fall back to active agent.
+    const active = getActiveProvider();
+    return (!active || providerKind(active.type) === "agent") && needsApproval(prompt);
   }
   if (!(await willUseAgentProvider(prompt))) return false;
   return needsApproval(prompt);
@@ -297,7 +326,7 @@ function mergeAssistantStreamText(
 
 export async function runTask(taskId: string) {
   const task = tasks.get(taskId);
-  if (!task) return;
+  if (!task || task.cancelled || task.status === "error") return;
 
   if (promptImpliesBridgeRestart(task.prompt)) {
     await runBridgeRestartTask(taskId);
@@ -308,6 +337,8 @@ export async function runTask(taskId: string) {
 
   if (routingMode === "auto") {
     const plans = await planPromptRoutes(task.prompt);
+    const afterPlan = tasks.get(taskId);
+    if (!afterPlan || afterPlan.cancelled || afterPlan.status === "error") return;
     if (plans.length > 1) {
       await runMultiRouteTask(taskId, plans);
       return;
@@ -318,20 +349,17 @@ export async function runTask(taskId: string) {
     }
   }
 
-  const provider =
-    routingMode === "auto"
-      ? (await routePrompt(task.prompt))?.provider ?? getActiveProvider()
-      : getActiveProvider();
+  const decision = routingMode === "auto" ? await routePrompt(task.prompt) : null;
+  const afterRoute = tasks.get(taskId);
+  if (!afterRoute || afterRoute.cancelled || afterRoute.status === "error") return;
+  const provider = decision?.provider ?? getActiveProvider();
 
   if (!provider) {
     await failTaskNoProvider(taskId);
     return;
   }
 
-  const routingNote =
-    routingMode === "auto"
-      ? (await routePrompt(task.prompt))?.reason
-      : undefined;
+  const routingNote = decision?.reason;
 
   await runSingleRouteTask(taskId, {
     provider,
@@ -385,7 +413,7 @@ async function failTaskNoProvider(taskId: string) {
 
 async function runSingleRouteTask(taskId: string, plan: RoutePlanItem) {
   const task = tasks.get(taskId);
-  if (!task) return;
+  if (!task || task.cancelled || task.status === "error") return;
 
   const routingMode = getRoutingMode();
   task.status = "running";
@@ -408,16 +436,18 @@ async function runSingleRouteTask(taskId: string, plan: RoutePlanItem) {
   });
 
   const rulesContext = buildRulesContext(plan.provider.type, task.projectId);
+  const memoryBlock = buildMemoryContext(plan.provider.type, task.projectId);
+  const promptExtras = [rulesContext.block, memoryBlock].filter(Boolean).join("\n\n");
   const section =
     providerKind(plan.provider.type) === "chat"
-      ? await executeChatRoute(taskId, plan.provider, plan.subPrompt, rulesContext.block, {
+      ? await executeChatRoute(taskId, plan.provider, plan.subPrompt, promptExtras, {
           streamToTask: true,
         })
-      : await executeAgentRoute(taskId, plan.provider, plan.subPrompt, rulesContext.block);
+      : await executeAgentRoute(taskId, plan.provider, plan.subPrompt, promptExtras);
 
   const current = tasks.get(taskId);
   if (!current) return;
-  if (current.status === "error" && current.error === "Stopped by user.") {
+  if (current.cancelled || (current.status === "error" && current.error === "Stopped by user.")) {
     current.updatedAt = now();
     return;
   }
@@ -455,7 +485,7 @@ async function runSingleRouteTask(taskId: string, plan: RoutePlanItem) {
 
 async function runMultiRouteTask(taskId: string, plans: RoutePlanItem[]) {
   const task = tasks.get(taskId);
-  if (!task) return;
+  if (!task || task.cancelled || task.status === "error") return;
 
   const routingMode = getRoutingMode();
   const routingNote = plans.map((p) => p.reason).join(" · ");
@@ -491,31 +521,49 @@ async function runMultiRouteTask(taskId: string, plans: RoutePlanItem[]) {
   await Promise.all(
     plans.map(async (plan, index) => {
       const rulesContext = buildRulesContext(plan.provider.type, task.projectId);
+      const memoryBlock = buildMemoryContext(plan.provider.type, task.projectId);
+      const promptExtras = [rulesContext.block, memoryBlock].filter(Boolean).join("\n\n");
       const section =
         providerKind(plan.provider.type) === "chat"
-          ? await executeChatRoute(taskId, plan.provider, plan.subPrompt, rulesContext.block, {
+          ? await executeChatRoute(taskId, plan.provider, plan.subPrompt, promptExtras, {
               streamToTask: false,
             })
-          : await executeAgentRoute(taskId, plan.provider, plan.subPrompt, rulesContext.block);
+          : await executeAgentRoute(taskId, plan.provider, plan.subPrompt, promptExtras);
       sections[index] = section;
       refreshMerged();
-      appendUpdateLog("task_completed", {
-        taskId,
-        projectId: task.projectId,
-        provider: section.provider.label,
-        providerType: section.provider.type,
-        model: resolveModel(section.provider),
-        isLocal: isLocalProviderType(section.provider.type),
-        userKey: task.userKey,
-        summaryPreview: section.output.slice(0, 240),
-        usage: section.usage,
-        multiRoute: true,
-      });
+      if (section.error && !section.output.trim()) {
+        appendUpdateLog("task_error", {
+          taskId,
+          projectId: task.projectId,
+          provider: section.provider.label,
+          providerType: section.provider.type,
+          model: resolveModel(section.provider),
+          error: section.error,
+          multiRoute: true,
+        });
+      } else {
+        appendUpdateLog("task_completed", {
+          taskId,
+          projectId: task.projectId,
+          provider: section.provider.label,
+          providerType: section.provider.type,
+          model: resolveModel(section.provider),
+          isLocal: isLocalProviderType(section.provider.type),
+          userKey: task.userKey,
+          summaryPreview: section.output.slice(0, 240),
+          usage: section.usage,
+          multiRoute: true,
+        });
+      }
     }),
   );
 
   const current = tasks.get(taskId);
   if (!current) return;
+  if (current.cancelled || (current.status === "error" && current.error === "Stopped by user.")) {
+    current.updatedAt = now();
+    return;
+  }
 
   const failures = sections.filter((s) => s.error && !s.output.trim());
   const partialFailures = sections.filter((s) => s.error && s.output.trim());
@@ -525,13 +573,6 @@ async function runMultiRouteTask(taskId: string, plans: RoutePlanItem[]) {
   if (failures.length === sections.length) {
     current.status = "error";
     current.error = failures.map((s) => `${s.label}: ${s.error}`).join("; ");
-    appendUpdateLog("task_error", {
-      taskId,
-      projectId: task.projectId,
-      error: current.error,
-      summaryPreview: current.output.slice(0, 240),
-      multiRoute: true,
-    });
     return;
   }
 
@@ -551,6 +592,18 @@ async function executeAgentRoute(
   if (!task) {
     return { label: provider.label, output: "", error: "Task not found", provider };
   }
+  if (task.cancelled) {
+    return { label: provider.label, output: "", error: "Stopped by user.", provider };
+  }
+
+  if (!task.approvedAt && needsApproval(subPrompt)) {
+    return {
+      label: provider.label,
+      output: "",
+      error: "Approval required before running risky agent actions on the PC. Resend in Cursor mode to approve.",
+      provider,
+    };
+  }
 
   const project = resolveProject(task.projectId);
   const outputStyle = task.outputStyle ?? "short";
@@ -563,6 +616,7 @@ async function executeAgentRoute(
   );
 
   let agent: Awaited<ReturnType<typeof Agent.create>> | undefined;
+  let unregisterCancel: (() => void) | undefined;
   let streamedText = "";
   try {
     if (!provider.apiKey) {
@@ -571,17 +625,32 @@ async function executeAgentRoute(
       );
     }
 
+    if (tasks.get(taskId)?.cancelled) {
+      return { label: provider.label, output: "", error: "Stopped by user.", provider };
+    }
+
     agent = await Agent.create({
       apiKey: provider.apiKey,
       model: { id: resolveModel(provider) },
       local: { cwd: project.cwd },
     });
+    if (tasks.get(taskId)?.cancelled) {
+      return { label: provider.label, output: "", error: "Stopped by user.", provider };
+    }
     const run = await agent.send(prompt);
-    registerTaskCancel(taskId, {
+    unregisterCancel = registerTaskCancel(taskId, {
       cancel: async () => {
         if (run.supports("cancel")) await run.cancel();
       },
     });
+    if (tasks.get(taskId)?.cancelled) {
+      try {
+        if (run.supports("cancel")) await run.cancel();
+      } catch {
+        // Best-effort cancel if user stopped during agent.send().
+      }
+      return { label: provider.label, output: "", error: "Stopped by user.", provider };
+    }
 
     streamedText = "";
     const streaming = (async () => {
@@ -658,7 +727,7 @@ async function executeAgentRoute(
       provider,
     };
   } finally {
-    unregisterTaskCancel(taskId);
+    unregisterCancel?.();
     if (agent) {
       try {
         agent.close();
@@ -684,18 +753,24 @@ async function executeChatRoute(
   if (!task) {
     return { label: provider.label, output: "", error: "Task not found", provider };
   }
+  if (task.cancelled) {
+    return { label: provider.label, output: "", error: "Stopped by user.", provider };
+  }
 
   const isXai = provider.type === "xai";
+  const visionCapable = ["xai", "openai", "anthropic", "google", "ollama", "lmstudio", "custom"].includes(
+    provider.type,
+  );
   const project = resolveProject(task.projectId);
   const attachmentPaths = task.attachments ?? [];
   const urls = extractUrlsFromText(subPrompt);
-  const images = isXai
+  const images = visionCapable
     ? loadChatImageAttachments(project.cwd, attachmentPaths)
     : [];
-  const attachmentNote = isXai
+  const attachmentNote = visionCapable
     ? buildAttachmentContextNote(attachmentPaths, urls, images.length)
     : attachmentPaths.length > 0
-      ? `\n\n[The user attached files (${attachmentPaths.join(", ")}). They are saved on their PC, but you are a chat model and cannot open them — mention that the Cursor provider can read attachments, or switch to xAI/Grok for image understanding.]`
+      ? `\n\n[The user attached files (${attachmentPaths.join(", ")}). They are saved on their PC, but this provider may not support vision — try OpenAI, Claude, Gemini, Grok, or a local vision model.]`
       : urls.length > 0
         ? `\n\n[The user included link(s): ${urls.join(", ")}. If you can browse the web, look them up; otherwise say you can't open links.]`
         : "";
@@ -714,16 +789,21 @@ async function executeChatRoute(
         "Reply naturally and match the tone of their message.",
         "You are running as a chat model without access to the user's PC files or tools.",
         "If the user asks for file edits or code changes on their PC, explain that they should switch to the Cursor provider in Settings for that.",
-        attachmentPaths.length > 0
-          ? `The user attached files (${attachmentPaths.join(", ")}). They are saved on their PC, but you are a chat model and cannot open them — mention that Cursor can read files, or xAI/Grok can see images.`
+        attachmentPaths.length > 0 && images.length === 0
+          ? `The user attached files (${attachmentPaths.join(", ")}). They are saved on their PC.`
           : "",
+        // rulesBlock already includes standing instructions + memory from the caller
         rulesBlock,
       ]
         .filter(Boolean)
         .join("\n");
 
+  const generalThreadMessages = !isXai
+    ? buildChatThreadMessages(task.projectId, provider.id, systemPrompt, userContent)
+    : undefined;
+
   const timeoutController = new AbortController();
-  registerTaskCancel(taskId, {
+  const unregisterCancel = registerTaskCancel(taskId, {
     cancel: async () => {
       timeoutController.abort();
     },
@@ -754,11 +834,23 @@ async function executeChatRoute(
             reasoningEffort: pickGrokReasoningEffort(subPrompt, images.length > 0),
             enableSearchTools: shouldEnableGrokSearchTools(subPrompt),
           }
-        : {},
+        : {
+            messages: generalThreadMessages,
+            ...(images.length > 0
+              ? {
+                  images: images.map((img) => ({
+                    dataUrl: img.dataUrl,
+                    detail: "auto" as const,
+                  })),
+                }
+              : {}),
+          },
     );
     const output = result.text || "(No output)";
     if (isXai && grokThread) {
       appendGrokTurn(task.projectId, userContent, output);
+    } else if (!isXai) {
+      appendChatTurn(task.projectId, provider.id, userContent, output);
     }
     return {
       label: provider.label,
@@ -768,7 +860,7 @@ async function executeChatRoute(
     };
   } catch (err) {
     const message = timeoutController.signal.aborted
-      ? tasks.get(taskId)?.error === "Stopped by user."
+      ? tasks.get(taskId)?.cancelled
         ? "Stopped by user."
         : `Task timed out after ${TASK_TIMEOUT_MINUTES} minutes.`
       : err instanceof Error
@@ -776,7 +868,7 @@ async function executeChatRoute(
         : String(err);
     return { label: provider.label, output: "", error: message, provider };
   } finally {
-    unregisterTaskCancel(taskId);
+    unregisterCancel();
     clearTimeout(timeoutHandle);
   }
 }

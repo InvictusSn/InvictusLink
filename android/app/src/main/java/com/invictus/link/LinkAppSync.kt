@@ -60,20 +60,24 @@ internal fun pollBridgeCompletions(
                 return@onSuccess
             }
             val fresh = events.filter { it.key !in seenCompletionKeys }
-            var historyPatched = false
-            for (event in fresh) {
-                val taskId = event.taskId
-                if (
-                    taskId != null &&
-                    (event.event == "task_completed" || event.event == "task_error")
-                ) {
-                    historyPatched = patchHistoryWithTaskResult(
-                        context,
-                        bridgeBaseUrl,
-                        token,
-                        taskId,
-                    ) || historyPatched
+            val taskIdsToPatch = fresh
+                .filter { it.event == "task_completed" || it.event == "task_error" }
+                .mapNotNull { it.taskId }
+                .distinct()
+            val historyPatched = if (taskIdsToPatch.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    var anyPatched = false
+                    for (taskId in taskIdsToPatch) {
+                        if (patchHistoryWithTaskResult(context, bridgeBaseUrl, token, taskId)) {
+                            anyPatched = true
+                        }
+                    }
+                    anyPatched
                 }
+            } else {
+                false
+            }
+            for (event in fresh) {
                 if (!event.notify) continue
                 if (shouldSkipCompletionNotification(context, event, foregroundTaskId)) continue
                 showLinkNotification(context, event.title, event.body)

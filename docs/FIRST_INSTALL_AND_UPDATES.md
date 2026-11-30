@@ -13,7 +13,7 @@ This guide is for **you** (the PC owner) setting up Invictus Link for the first 
 | Install bridge + `.env` | Once | Cursor or manual |
 | Build & publish APK to bridge | First time + when you change the app | Script or Cursor |
 | Scan QR to install app on phone | **Once** (first install) | Bridge `/qr` page |
-| Pair phone with bridge | Once per install (re-pair after app update) | Connection tab |
+| Pair phone with bridge | Once (stays paired across app updates; Disconnect still clears it) | Connection tab |
 | Get newer app versions | Anytime | **Settings → Check for update** (no QR, no Cursor) |
 
 ---
@@ -97,7 +97,7 @@ http://YOUR-PC-IP:3003/qr?url=http://YOUR-PC-IP:3003/download/InvictusLink.apk
 Example (WireGuard):
 
 ```text
-http://YOUR-PC-IP:3003/qr?url=http://YOUR-PC-IP:3003/download/InvictusLink.apk
+http://10.66.66.21:3003/qr?url=http://10.66.66.21:3003/download/InvictusLink.apk
 ```
 
 Open that URL in a browser on your PC. You will see a large QR code.
@@ -141,7 +141,7 @@ The phone compares `versionCode` in the manifest to the installed app. If the br
 1. Edit code on your PC.
 2. On the phone: **Settings → Publish update** (requires pairing; runs the build on your PC via the bridge).
 3. **Settings → Check for update → Install update**.
-4. After installing, open **Connection** and **Connect Once** again if prompted (sessions reset on app update).
+4. After installing, Home should still be paired — you should not need to re-enter the pairing code. If Connection asks, tap **Connect Once** (URL is already saved).
 
 **Option B — From your PC (script)**
 
@@ -184,7 +184,7 @@ If you see “You're on the latest version”, nothing to do.
 | Download 404 | Run `build-and-publish-apk.ps1` first |
 | Check for update fails | Bridge down, wrong URL, or VPN off |
 | Update available but install fails | Allow installs from browser / package installer |
-| After update, prompts fail | **Connection → Connect Once** to re-pair |
+| After update, prompts fail | VPN + bridge running? URL still in Connection? Session should survive the update; **Connect Once** only if the token is gone |
 | Publish update fails from phone | PC must have Android SDK/Java; bridge token valid |
 
 ---

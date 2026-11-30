@@ -35,22 +35,27 @@ private const val PREF_SETUP_COMPLETE = "setup_complete"
 @Composable
 fun InvictusLinkScreen() {
     val context = LocalContext.current
+    val vm = rememberLinkViewModel()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var currentAppVersionCode by remember { mutableIntStateOf(getAppVersionCode(context)) }
-    var displayedVersionName by remember { mutableStateOf(getAppVersionName(context)) }
-    val initialSession = remember(context, currentAppVersionCode) {
-        loadSavedSession(context, currentAppVersionCode)
-    }
+    var currentAppVersionCode by vm.currentAppVersionCodeState
+    var displayedVersionName by vm.displayedVersionNameState
     val prefs = remember(context) { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
-    var resumeTick by remember { mutableIntStateOf(0) }
+    var resumeTick by vm.resumeTickState
+    var isForeground by vm.isForegroundState
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> LinkAppVisibility.isInForeground = true
-                Lifecycle.Event.ON_STOP -> LinkAppVisibility.isInForeground = false
+                Lifecycle.Event.ON_START -> {
+                    LinkAppVisibility.isInForeground = true
+                    isForeground = true
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    LinkAppVisibility.isInForeground = false
+                    isForeground = false
+                }
                 Lifecycle.Event.ON_RESUME -> {
                     currentAppVersionCode = getAppVersionCode(context)
                     displayedVersionName = getAppVersionName(context)
@@ -63,107 +68,112 @@ fun InvictusLinkScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var currentTab by remember { mutableStateOf(BottomTab.Home) }
-    var activitySection by remember { mutableStateOf(ActivitySection.Log) }
-    var logFilter by remember { mutableStateOf<WorkflowKind?>(null) }
-    var bridgeBaseUrl by remember { mutableStateOf(loadSavedBridgeUrl(context)) }
-    var pairingCode by remember { mutableStateOf("") }
-    var session by remember { mutableStateOf(initialSession) }
-    var prompt by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var elapsedSec by remember { mutableStateOf(0) }
-    var promptHistory by remember { mutableStateOf(loadPromptHistory(context)) }
-    var projects by remember { mutableStateOf(listOf<ProjectInfo>()) }
-    var selectedProjectId by remember { mutableStateOf(loadSelectedProjectId(context)) }
-    var checkingUpdate by remember { mutableStateOf(false) }
-    var updateAvailable by remember { mutableStateOf(false) }
-    var updateStatus by remember { mutableStateOf("Tap Check for update to see if a newer build is available.") }
-    var updateUrl by remember { mutableStateOf("") }
-    var installingUpdate by remember { mutableStateOf(false) }
-    var buildingUpdate by remember { mutableStateOf(false) }
-    var backingUp by remember { mutableStateOf(false) }
-    var buildStatus by remember { mutableStateOf("") }
-    var pairingInProgress by remember { mutableStateOf(false) }
-    var workflowLog by remember { mutableStateOf(loadWorkflowLog(context)) }
-    var bridgeActivity by remember { mutableStateOf(listOf<WorkflowEntry>()) }
-    var loadingBridgeActivity by remember { mutableStateOf(false) }
-    var pendingApprovals by remember { mutableStateOf(listOf<PendingApprovalItem>()) }
-    var knownApprovalIds by remember { mutableStateOf<Set<String>?>(null) }
-    var loadingPendingApprovals by remember { mutableStateOf(false) }
-    var approvingTaskIds by remember { mutableStateOf(setOf<String>()) }
-    var digestInfo by remember { mutableStateOf<DailyDigestInfo?>(null) }
-    var loadingDigest by remember { mutableStateOf(false) }
-    var pairingStatus by remember {
-        mutableStateOf(if (initialSession != null) "Paired with your PC." else "Not paired yet.")
-    }
-    var aiProviders by remember { mutableStateOf(listOf<AiProviderInfo>()) }
-    var pinnedProviderIds by remember { mutableStateOf(loadPinnedProviderIds(context)) }
+    var paletteId by vm.paletteIdState
+    var themeMode by vm.themeModeState
+    var currentTab by vm.currentTabState
+    var activitySection by vm.activitySectionState
+    var logFilter by vm.logFilterState
+    var bridgeBaseUrl by vm.bridgeBaseUrlState
+    var pairingCode by vm.pairingCodeState
+    var session by vm.sessionState
+    var prompt by vm.promptState
+    var activePrompt by vm.activePromptState
+    var status by vm.statusState
+    var result by vm.resultState
+    var sending by vm.sendingState
+    var elapsedSec by vm.elapsedSecState
+    var promptHistory by vm.promptHistoryState
+    var projects by vm.projectsState
+    var selectedProjectId by vm.selectedProjectIdState
+    var checkingUpdate by vm.checkingUpdateState
+    var updateAvailable by vm.updateAvailableState
+    var updateStatus by vm.updateStatusState
+    var updateUrl by vm.updateUrlState
+    var updateSha256 by vm.updateSha256State
+    var installingUpdate by vm.installingUpdateState
+    var buildingUpdate by vm.buildingUpdateState
+    var backingUp by vm.backingUpState
+    var buildStatus by vm.buildStatusState
+    var pairingInProgress by vm.pairingInProgressState
+    var workflowLog by vm.workflowLogState
+    var bridgeActivity by vm.bridgeActivityState
+    var loadingBridgeActivity by vm.loadingBridgeActivityState
+    var pendingApprovals by vm.pendingApprovalsState
+    var knownApprovalIds by vm.knownApprovalIdsState
+    var loadingPendingApprovals by vm.loadingPendingApprovalsState
+    var approvingTaskIds by vm.approvingTaskIdsState
+    var denyingTaskIds by vm.denyingTaskIdsState
+    var digestInfo by vm.digestInfoState
+    var loadingDigest by vm.loadingDigestState
+    var pairingStatus by vm.pairingStatusState
+    var aiProviders by vm.aiProvidersState
+    var pinnedProviderIds by vm.pinnedProviderIdsState
     val sortedProviders = remember(aiProviders, pinnedProviderIds) {
         sortProvidersForDisplay(aiProviders, pinnedProviderIds)
     }
-    var activeProviderLabel by remember { mutableStateOf<String?>(null) }
-    var activeProviderType by remember { mutableStateOf<String?>(null) }
-    var routingMode by remember { mutableStateOf("manual") }
-    var routingBusy by remember { mutableStateOf(false) }
-    var lastRoutingNote by remember { mutableStateOf<String?>(null) }
-    var lastGrokCostUsd by remember { mutableStateOf<Double?>(null) }
-    var pendingAttachments by remember { mutableStateOf(listOf<PendingAttachment>()) }
-    var promptTemplates by remember { mutableStateOf(loadPromptTemplates(context)) }
-    var exportingConversation by remember { mutableStateOf(false) }
-    var foregroundTaskId by remember { mutableStateOf<String?>(null) }
-    var activeWatchTaskId by remember { mutableStateOf<String?>(null) }
-    var seenCompletionKeys by remember { mutableStateOf(loadSeenCompletionKeys(context)) }
-    var completionKeysInitialized by remember { mutableStateOf(false) }
-    var loadingProviders by remember { mutableStateOf(false) }
-    var busyProviderIds by remember { mutableStateOf(setOf<String>()) }
-    var showAddProviderDialog by remember { mutableStateOf(false) }
-    var addingProvider by remember { mutableStateOf(false) }
-    var addProviderStatus by remember { mutableStateOf("") }
-    var linkRules by remember { mutableStateOf(listOf<LinkRule>()) }
-    var loadingRules by remember { mutableStateOf(false) }
-    var busyRuleIds by remember { mutableStateOf(setOf<String>()) }
-    var addingRule by remember { mutableStateOf(false) }
-    var costDashboard by remember { mutableStateOf<CostDashboardInfo?>(null) }
-    var loadingCosts by remember { mutableStateOf(false) }
-    var savingCostLimits by remember { mutableStateOf(false) }
-    var crashLog by remember { mutableStateOf(readCrashLog(context)) }
-    var sendingCrashLog by remember { mutableStateOf(false) }
-    var showSetupWizard by remember {
-        mutableStateOf(!prefs.getBoolean(PREF_SETUP_COMPLETE, false) && initialSession == null)
-    }
-    var setupStep by remember { mutableStateOf(0) }
-    var connectionDiagnostics by remember {
-        mutableStateOf(
-            ConnectionDiagnostics(false, false, false, false, false)
-        )
-    }
+    var activeProviderLabel by vm.activeProviderLabelState
+    var activeProviderType by vm.activeProviderTypeState
+    var routingMode by vm.routingModeState
+    var routingBusy by vm.routingBusyState
+    var lanDiscoverEnabled by vm.lanDiscoverEnabledState
+    var lanDiscoverBusy by vm.lanDiscoverBusyState
+    var discoverScanning by vm.discoverScanningState
+    var discoverResults by vm.discoverResultsState
+    var discoverError by vm.discoverErrorState
+    var promptQueue by vm.promptQueueState
+    var dictating by vm.dictatingState
+    var voiceMode by vm.voiceModeState
+    var memoryEntries by vm.memoryEntriesState
+    var loadingMemory by vm.loadingMemoryState
+    var addingMemory by vm.addingMemoryState
+    var outboundDrafts by vm.outboundDraftsState
+    var loadingDrafts by vm.loadingDraftsState
+    var busyDraftIds by vm.busyDraftIdsState
+    var lastGeneratedImagePath by vm.lastGeneratedImagePathState
+    var fullscreenImageBitmap by vm.fullscreenImageBitmapState
+    val speechHelper = vm.speechHelper
+    var lastRoutingNote by vm.lastRoutingNoteState
+    var lastGrokCostUsd by vm.lastGrokCostUsdState
+    var pendingAttachments by vm.pendingAttachmentsState
+    var promptTemplates by vm.promptTemplatesState
+    var exportingConversation by vm.exportingConversationState
+    var foregroundTaskId by vm.foregroundTaskIdState
+    var activeWatchTaskId by vm.activeWatchTaskIdState
+    var seenCompletionKeys by vm.seenCompletionKeysState
+    var completionKeysInitialized by vm.completionKeysInitializedState
+    var loadingProviders by vm.loadingProvidersState
+    var busyProviderIds by vm.busyProviderIdsState
+    var testingProviderIds by vm.testingProviderIdsState
+    var providerHealth by vm.providerHealthState
+    var editingProvider by vm.editingProviderState
+    var savingProviderEdit by vm.savingProviderEditState
+    var editProviderError by vm.editProviderErrorState
+    var showAddProviderDialog by vm.showAddProviderDialogState
+    var addingProvider by vm.addingProviderState
+    var addProviderStatus by vm.addProviderStatusState
+    var linkRules by vm.linkRulesState
+    var loadingRules by vm.loadingRulesState
+    var busyRuleIds by vm.busyRuleIdsState
+    var addingRule by vm.addingRuleState
+    var costDashboard by vm.costDashboardState
+    var loadingCosts by vm.loadingCostsState
+    var savingCostLimits by vm.savingCostLimitsState
+    var crashLog by vm.crashLogState
+    var sendingCrashLog by vm.sendingCrashLogState
+    var showSetupWizard by vm.showSetupWizardState
+    var setupStep by vm.setupStepState
+    var connectionDiagnostics by vm.connectionDiagnosticsState
 
     val authToken = session?.token
     val hasSession = session != null
     val connectionOk = connectionDiagnostics.isReady && hasSession
     val bridgeHost = remember(bridgeBaseUrl) { extractBridgeHost(bridgeBaseUrl) }
 
-    LaunchedEffect(Unit) {
-        loadPendingUpdateInfo(context)?.let { info ->
-            if (info.versionCode > currentAppVersionCode) {
-                updateAvailable = true
-                updateUrl = info.apkUrl
-                updateStatus = "Update available: v${info.versionName}"
-            }
-        }
-    }
+    fun appendWorkflow(message: String, kind: WorkflowKind = WorkflowKind.Info) =
+        vm.appendWorkflow(message, kind)
 
-    fun appendWorkflow(message: String, kind: WorkflowKind = WorkflowKind.Info) {
-        workflowLog = workflowLog + WorkflowEntry(message = message, kind = kind)
-        saveWorkflowLog(context, workflowLog)
-    }
-
-    fun appendHistory(exchange: PromptExchange) {
-        promptHistory = (promptHistory + exchange).takeLast(20)
-        savePromptHistory(context, promptHistory)
-    }
+    fun appendHistory(exchange: PromptExchange) =
+        vm.appendHistory(exchange)
 
     fun snack(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
@@ -173,7 +183,11 @@ fun InvictusLinkScreen() {
         onStatus = { status = it },
         onPartial = { result = it },
         onResult = { result = it },
-        onSendingChange = { sending = it },
+        onSendingChange = { isSending ->
+            sending = isSending
+            if (!isSending) activePrompt = null
+        },
+        onActivePrompt = { activePrompt = it },
         onPromptClear = { prompt = "" },
         onPendingAttachmentsClear = { pendingAttachments = emptyList() },
         onLastRoutingNote = { lastRoutingNote = it },
@@ -189,7 +203,127 @@ fun InvictusLinkScreen() {
         },
     )
 
-    fun sendPrompt(text: String) {
+    fun drainPromptQueue() {
+        val next = promptQueue.firstOrNull() ?: return
+        promptQueue = promptQueue.drop(1)
+        sendLinkPrompt(
+            context = context,
+            scope = scope,
+            text = next.text,
+            sending = false,
+            pendingAttachments = emptyList(),
+            authToken = authToken,
+            bridgeBaseUrl = bridgeBaseUrl,
+            selectedProjectId = selectedProjectId,
+            projects = projects,
+            callbacks = promptCallbacks,
+        )
+    }
+
+    lateinit var sendPrompt: (String) -> Unit
+
+    fun startDictate() {
+        val activity = context as? FragmentActivity ?: return
+        val granted = activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            activity.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 4401)
+            snack("Allow microphone to dictate")
+            return
+        }
+        if (dictating) {
+            speechHelper.stopListening()
+            dictating = false
+            return
+        }
+        dictating = true
+        speechHelper.startListening(
+            onPartial = { partial -> prompt = partial },
+            onFinal = { finalText ->
+                dictating = false
+                prompt = finalText
+                if (voiceMode && finalText.isNotBlank()) {
+                    prompt = ""
+                    sendPrompt(finalText)
+                }
+            },
+            onError = { err ->
+                dictating = false
+                // Quiet ignore when user / voice-mode tears down the recognizer mid-listen.
+                if (err.contains("client", ignoreCase = true)) return@startListening
+                snack(err)
+            },
+        )
+    }
+
+    fun beginVoiceMode() {
+        voiceMode = true
+        speechHelper.stopSpeaking()
+        speechHelper.ensureTts {
+            if (!voiceMode) return@ensureTts
+            // One-tap: voice on also starts listening.
+            if (!dictating) startDictate()
+        }
+    }
+
+    fun endVoiceMode() {
+        voiceMode = false
+        speechHelper.stopSpeaking()
+        speechHelper.stopListening()
+        dictating = false
+    }
+
+    fun speakReplyIfVoiceMode(text: String) {
+        if (!voiceMode || text.isBlank()) return
+        speechHelper.speak(text) {
+            if (voiceMode && !sending && !dictating) {
+                startDictate()
+            }
+        }
+    }
+
+    sendPrompt = sendPrompt@{ text ->
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return@sendPrompt
+        if (sending) {
+            promptQueue = promptQueue + QueuedPrompt(
+                id = java.util.UUID.randomUUID().toString(),
+                text = trimmed,
+            )
+            prompt = ""
+            snack("Queued — sends when current reply finishes")
+            return@sendPrompt
+        }
+        if (trimmed.startsWith("/imagine ", ignoreCase = true) || trimmed.startsWith("/image ", ignoreCase = true)) {
+            val imgPrompt = trimmed.substringAfter(' ').trim()
+            val token = authToken
+            if (token.isNullOrBlank()) {
+                snack("Pair with your PC first")
+                return@sendPrompt
+            }
+            scope.launch {
+                sending = true
+                status = "Generating image…"
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        generateImageOnBridge(bridgeBaseUrl, token, imgPrompt, selectedProjectId)
+                    }
+                }.onSuccess { gen ->
+                    lastGeneratedImagePath = gen.path
+                    status = "Image ready (${gen.providerLabel})"
+                    result = "Generated image saved on PC:\n${gen.path}\n\nPrompt: ${gen.prompt}"
+                    snack("Image generated")
+                    speakReplyIfVoiceMode("Image generated")
+                }.onFailure {
+                    status = "Image failed"
+                    snack(it.message ?: "Image generation failed")
+                }
+                sending = false
+                prompt = ""
+                drainPromptQueue()
+            }
+            return@sendPrompt
+        }
         sendLinkPrompt(
             context = context,
             scope = scope,
@@ -205,6 +339,9 @@ fun InvictusLinkScreen() {
     }
 
     fun stopActivePrompt() {
+        speechHelper.stopSpeaking()
+        speechHelper.stopListening()
+        dictating = false
         stopActiveLinkPrompt(
             context = context,
             scope = scope,
@@ -221,6 +358,8 @@ fun InvictusLinkScreen() {
                     promptHistory = loadPromptHistory(context)
                     appendWorkflow("Stopped by user", WorkflowKind.Error)
                     snack("Stopped")
+                    // Stop cancels in-flight only — queue continues.
+                    drainPromptQueue()
                 },
             ),
         )
@@ -231,8 +370,125 @@ fun InvictusLinkScreen() {
         return authenticateBiometric(activity)
     }
 
+    /**
+     * After a successful pair, load providers from the PC. If the list is empty,
+     * send the user to Settings to add or pick one. Do not nag when providers exist.
+     */
+    suspend fun afterSuccessfulPair(token: String) {
+        loadingProviders = true
+        val loaded = runCatching {
+            withContext(Dispatchers.IO) { fetchAiProviders(bridgeBaseUrl, token) }
+        }.onSuccess { result ->
+            aiProviders = result.providers
+            routingMode = result.routingMode
+            lanDiscoverEnabled = result.lanDiscoverEnabled
+        }.getOrNull()
+        loadingProviders = false
+        if (shouldOfferProviderNextStep(loaded?.providers)) {
+            snack("Next: add or pick an AI provider in Settings")
+            currentTab = BottomTab.Settings
+        } else {
+            snack("Connected to your PC")
+        }
+    }
+
+    /** Same pairing path for Connection and Finish setup: biometric + pairSession + persist. */
+    fun pairWithPc(onPaired: () -> Unit = {}) {
+        scope.launch {
+            if (bridgeBaseUrl.isBlank() || pairingCode.isBlank()) {
+                pairingStatus = "Enter your bridge URL and pairing code first."
+                return@launch
+            }
+            pairingInProgress = true
+            val d = withContext(Dispatchers.IO) {
+                evaluateConnectionDiagnostics(context, bridgeBaseUrl)
+            }
+            connectionDiagnostics = d
+            if (!d.isReady) {
+                pairingStatus = d.statusMessage
+                pairingInProgress = false
+                return@launch
+            }
+            if (!verifyBiometric()) {
+                pairingStatus = "Biometric check canceled."
+                pairingInProgress = false
+                return@launch
+            }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    pairSession(bridgeBaseUrl, pairingCode.trim(), currentAppVersionCode)
+                }
+            }.onSuccess { newSession ->
+                session = newSession
+                saveSession(context, newSession)
+                saveBridgeUrl(context, bridgeBaseUrl)
+                pairingCode = ""
+                pairingStatus = "Paired with your PC."
+                prefs.edit().putBoolean(PREF_SETUP_COMPLETE, true).apply()
+                onPaired()
+                afterSuccessfulPair(newSession.token)
+            }.onFailure { e ->
+                pairingStatus = "Pairing failed: ${e.message ?: e}"
+            }
+            pairingInProgress = false
+        }
+    }
+
+    /** 1-scan instant pairing via short-lived single-use QR ticket. */
+    fun pairWithQrTicket(scannedBaseUrl: String, ticket: String, onPaired: () -> Unit = {}) {
+        scope.launch {
+            val cleanUrl = scannedBaseUrl.trim()
+            if (cleanUrl.isBlank() || ticket.isBlank()) {
+                pairingStatus = "That QR doesn't look like a valid pairing code."
+                return@launch
+            }
+            bridgeBaseUrl = cleanUrl
+            pairingInProgress = true
+            pairingStatus = "Connecting to your PC…"
+            val d = withContext(Dispatchers.IO) {
+                evaluateConnectionDiagnostics(context, cleanUrl)
+            }
+            connectionDiagnostics = d
+            if (!d.isReady) {
+                pairingStatus = d.statusMessage
+                pairingInProgress = false
+                return@launch
+            }
+            if (!verifyBiometric()) {
+                pairingStatus = "Biometric check canceled."
+                pairingInProgress = false
+                return@launch
+            }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    pairSessionWithTicket(cleanUrl, ticket, currentAppVersionCode)
+                }
+            }.onSuccess { newSession ->
+                session = newSession
+                saveSession(context, newSession)
+                saveBridgeUrl(context, cleanUrl)
+                pairingCode = ""
+                pairingStatus = "Connected to your PC."
+                prefs.edit().putBoolean(PREF_SETUP_COMPLETE, true).apply()
+                onPaired()
+                afterSuccessfulPair(newSession.token)
+            }.onFailure { e ->
+                val msg = if (e is PairingTicketExpiredException) {
+                    e.message ?: "QR code expired — tap Regenerate QR on your PC and scan again."
+                } else {
+                    "Pairing failed: ${e.message ?: e}"
+                }
+                pairingStatus = msg
+                snack(msg)
+            }
+            pairingInProgress = false
+        }
+    }
+
     fun refreshProviders(showErrors: Boolean = false) {
-        val token = authToken ?: return
+        // Read session state (not the composition-time authToken) so a refresh
+        // immediately after pair sees the new token.
+        val token = session?.token ?: return
         scope.launch {
             loadingProviders = true
             runCatching {
@@ -240,6 +496,7 @@ fun InvictusLinkScreen() {
             }.onSuccess { result ->
                 aiProviders = result.providers
                 routingMode = result.routingMode
+                lanDiscoverEnabled = result.lanDiscoverEnabled
             }
                 .onFailure { if (showErrors) snack(it.message ?: "Could not load providers") }
             loadingProviders = false
@@ -255,6 +512,32 @@ fun InvictusLinkScreen() {
             }.onSuccess { linkRules = it }
                 .onFailure { if (showErrors) snack(it.message ?: "Could not load rules") }
             loadingRules = false
+        }
+    }
+
+    fun refreshMemory(showErrors: Boolean = false) {
+        val token = authToken ?: return
+        scope.launch {
+            loadingMemory = true
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    fetchMemory(bridgeBaseUrl, token, activeProviderType)
+                }
+            }.onSuccess { memoryEntries = it }
+                .onFailure { if (showErrors) snack(it.message ?: "Could not load memory") }
+            loadingMemory = false
+        }
+    }
+
+    fun refreshDrafts(showErrors: Boolean = false) {
+        val token = authToken ?: return
+        scope.launch {
+            loadingDrafts = true
+            runCatching {
+                withContext(Dispatchers.IO) { fetchDrafts(bridgeBaseUrl, token, "pending") }
+            }.onSuccess { outboundDrafts = it }
+                .onFailure { if (showErrors) snack(it.message ?: "Could not load drafts") }
+            loadingDrafts = false
         }
     }
 
@@ -285,21 +568,33 @@ fun InvictusLinkScreen() {
         ) {
             refreshProviders()
             refreshRules()
+            refreshMemory()
+        }
+        if (currentTab == BottomTab.Activity &&
+            activitySection == ActivitySection.Approvals &&
+            !authToken.isNullOrBlank() &&
+            connectionDiagnostics.bridgeReachable
+        ) {
+            refreshDrafts()
         }
     }
 
-    LaunchedEffect(bridgeBaseUrl) {
+    LaunchedEffect(bridgeBaseUrl, isForeground) {
+        if (!isForeground) return@LaunchedEffect
         while (true) {
             connectionDiagnostics = runCatching {
                 withContext(Dispatchers.IO) {
                     evaluateConnectionDiagnostics(context, bridgeBaseUrl)
                 }
             }.getOrElse {
+                val vpn = inspectDeviceVpn(context)
                 ConnectionDiagnostics(
                     usesTailscaleAddress = isTailscaleHost(extractBridgeHost(bridgeBaseUrl)),
                     usesInvictusVpnAddress = isInvictusVpnHost(extractBridgeHost(bridgeBaseUrl)),
                     tailscaleInstalled = isTailscaleInstalled(context),
-                    tailscaleVpnActive = isTailscaleVpnActive(context),
+                    vpnTransportActive = vpn.vpnTransportActive,
+                    tailscaleAddressOnDevice = vpn.tailscaleAddressOnDevice,
+                    invictusVpnAddressOnDevice = vpn.invictusVpnAddressOnDevice,
                     bridgeReachable = false,
                 )
             }
@@ -361,7 +656,8 @@ fun InvictusLinkScreen() {
         }
     }
 
-    LaunchedEffect(bridgeBaseUrl, authToken) {
+    LaunchedEffect(bridgeBaseUrl, authToken, isForeground) {
+        if (!isForeground) return@LaunchedEffect
         while (true) {
             if (!authToken.isNullOrBlank() && bridgeBaseUrl.isNotBlank()) {
                 runCatching {
@@ -428,14 +724,21 @@ fun InvictusLinkScreen() {
             result = entry.response
             status = if (entry.ok) "Done" else "Task failed"
             promptHistory = loadPromptHistory(context)
+            if (voiceMode && entry.ok && entry.response.isNotBlank()) {
+                speakReplyIfVoiceMode(entry.response)
+            }
         }
-        suppressCompletionNotificationsForTask(context, bridgeBaseUrl, authToken, taskId)
+        withContext(Dispatchers.IO) {
+            suppressCompletionNotificationsForTask(context, bridgeBaseUrl, authToken, taskId)
+        }
         foregroundTaskId = null
         activeWatchTaskId = null
         sending = false
+        drainPromptQueue()
     }
 
-    LaunchedEffect(bridgeBaseUrl, authToken, connectionDiagnostics.bridgeReachable, resumeTick) {
+    LaunchedEffect(bridgeBaseUrl, authToken, connectionDiagnostics.bridgeReachable, resumeTick, isForeground) {
+        if (!isForeground) return@LaunchedEffect
         while (true) {
             if (!authToken.isNullOrBlank() && bridgeBaseUrl.isNotBlank() && connectionDiagnostics.bridgeReachable) {
                 pollBridgeCompletions(
@@ -459,6 +762,7 @@ fun InvictusLinkScreen() {
                     onUpdateInfo = { info ->
                         updateAvailable = true
                         updateUrl = info.apkUrl
+                        updateSha256 = info.sha256
                         updateStatus = "Update available: v${info.versionName}"
                     },
                 )
@@ -469,7 +773,7 @@ fun InvictusLinkScreen() {
         }
     }
 
-    InvictusTheme {
+    InvictusTheme(paletteId = paletteId, themeMode = themeMode) {
         Box(Modifier.fillMaxSize()) {
         InvictusAppShell(
             currentTab = currentTab,
@@ -488,10 +792,13 @@ fun InvictusLinkScreen() {
             Box(Modifier.fillMaxSize()) {
             when (tab) {
                 BottomTab.Home -> {
-                    val sessionName = projects.firstOrNull { it.id == selectedProjectId }?.name ?: "session"
-                    val exportExchanges = promptHistory
-                        .filter { it.projectId == (selectedProjectId ?: "") }
-                        .ifEmpty { promptHistory }
+                    val defaultProjectId = projects.firstOrNull()?.id.orEmpty()
+                    val activeSessionId = selectedProjectId ?: defaultProjectId
+                    val sessionName = projects.firstOrNull { it.id == activeSessionId }?.name ?: "session"
+                    val sessionHistory = remember(promptHistory, activeSessionId, defaultProjectId) {
+                        filterHistoryForSession(promptHistory, activeSessionId, defaultProjectId)
+                    }
+                    val exportExchanges = sessionHistory
                     HomeScreen(
                     prompt = prompt,
                     onPromptChange = { prompt = it },
@@ -505,6 +812,11 @@ fun InvictusLinkScreen() {
                     onProjectSelected = { id ->
                         selectedProjectId = id
                         saveSelectedProjectId(context, id)
+                        if (!sending) {
+                            result = ""
+                            status = ""
+                            lastGeneratedImagePath = null
+                        }
                     },
                     onNewSession = {
                         val token = authToken
@@ -526,6 +838,11 @@ fun InvictusLinkScreen() {
                                     projects = list
                                     selectedProjectId = created.id
                                     saveSelectedProjectId(context, created.id)
+                                    if (!sending) {
+                                        result = ""
+                                        status = ""
+                                        lastGeneratedImagePath = null
+                                    }
                                     snack("Session created")
                                 }
                             }.onFailure {
@@ -545,6 +862,8 @@ fun InvictusLinkScreen() {
                                     deleteLinkSession(bridgeBaseUrl, token, sessionId)
                                 }
                             }.onSuccess {
+                                promptHistory = promptHistory.filterNot { it.projectId == sessionId }
+                                savePromptHistory(context, promptHistory)
                                 runCatching {
                                     withContext(Dispatchers.IO) {
                                         fetchProjects(bridgeBaseUrl)
@@ -554,6 +873,11 @@ fun InvictusLinkScreen() {
                                     if (selectedProjectId == sessionId) {
                                         selectedProjectId = list.firstOrNull()?.id
                                         saveSelectedProjectId(context, selectedProjectId)
+                                        if (!sending) {
+                                            result = ""
+                                            status = ""
+                                            lastGeneratedImagePath = null
+                                        }
                                     }
                                     snack("Session deleted")
                                 }
@@ -591,7 +915,7 @@ fun InvictusLinkScreen() {
                             }
                         }
                     },
-                    history = promptHistory,
+                    history = sessionHistory,
                     onResend = { exchange ->
                         prompt = exchange.prompt
                         if (exchange.projectId.isNotBlank() &&
@@ -603,20 +927,28 @@ fun InvictusLinkScreen() {
                         sendPrompt(exchange.prompt)
                     },
                     onClearHistory = {
-                        promptHistory = emptyList()
-                        savePromptHistory(context, emptyList())
+                        val remaining = promptHistory.filterNot { ex ->
+                            ex.projectId == activeSessionId ||
+                                (ex.projectId.isBlank() && activeSessionId == defaultProjectId)
+                        }
+                        promptHistory = remaining
+                        savePromptHistory(context, remaining)
+                        if (!sending) {
+                            result = ""
+                            status = ""
+                            lastGeneratedImagePath = null
+                        }
                         val token = authToken
-                        val projectId = selectedProjectId
-                        if (!token.isNullOrBlank() && !projectId.isNullOrBlank()) {
+                        if (!token.isNullOrBlank() && activeSessionId.isNotBlank()) {
                             scope.launch {
                                 runCatching {
                                     withContext(Dispatchers.IO) {
-                                        resetGrokThread(bridgeBaseUrl, token, projectId)
+                                        resetGrokThread(bridgeBaseUrl, token, activeSessionId)
                                     }
                                 }
                             }
                         }
-                        snack("History cleared")
+                        snack("Session history cleared")
                     },
                     onSend = { sendPrompt(prompt) },
                     onStop = { stopActivePrompt() },
@@ -645,6 +977,93 @@ fun InvictusLinkScreen() {
                         promptTemplates = promptTemplates.filterNot { it.id == template.id }
                         savePromptTemplates(context, promptTemplates)
                         snack("Template deleted")
+                    },
+                    promptQueue = promptQueue,
+                    onRemoveQueued = { id -> promptQueue = promptQueue.filterNot { it.id == id } },
+                    onDictate = { startDictate() },
+                    dictating = dictating,
+                    voiceMode = voiceMode,
+                    onToggleVoiceMode = {
+                        if (voiceMode) endVoiceMode() else beginVoiceMode()
+                    },
+                    activeProviderType = activeProviderType,
+                    generatedImageUrl = lastGeneratedImagePath,
+                    onOpenGeneratedImage = {
+                        val token = authToken
+                        val projectId = selectedProjectId
+                        val path = lastGeneratedImagePath
+                        if (token.isNullOrBlank() || projectId.isNullOrBlank() || path.isNullOrBlank()) {
+                            snack("No generated image to open")
+                            return@HomeScreen
+                        }
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    val url = generatedImageUrl(bridgeBaseUrl, projectId, path)
+                                    val tmp = java.io.File(context.cacheDir, "gen-preview.png")
+                                    val resp = LinkHttp.downloadToFile(url, tmp, token, 8000, 60000)
+                                    if (resp.code !in 200..299) error("Download failed (${resp.code})")
+                                    android.graphics.BitmapFactory.decodeFile(tmp.absolutePath)
+                                        ?: error("Could not decode image")
+                                }
+                            }.onSuccess { bmp ->
+                                fullscreenImageBitmap = bmp
+                            }.onFailure {
+                                snack(it.message ?: "Could not open image")
+                            }
+                        }
+                    },
+                    onDismissGeneratedImage = { fullscreenImageBitmap = null },
+                    fullscreenImageBitmap = fullscreenImageBitmap,
+                    providers = sortedProviders,
+                    routingBusy = routingBusy,
+                    busyProviderIds = busyProviderIds,
+                    pendingApprovalsCount = pendingApprovals.size,
+                    activePrompt = activePrompt,
+                    onOpenApprovals = {
+                        currentTab = BottomTab.Activity
+                        activitySection = ActivitySection.Approvals
+                    },
+                    onToggleAutoRouting = { auto ->
+                        val token = authToken ?: return@HomeScreen
+                        scope.launch {
+                            routingBusy = true
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    setRoutingMode(bridgeBaseUrl, token, auto)
+                                }
+                            }.onSuccess {
+                                routingMode = if (auto) "auto" else "manual"
+                                refreshProviders()
+                            }.onFailure {
+                                snack(it.message ?: "Could not change routing mode")
+                            }
+                            routingBusy = false
+                        }
+                    },
+                    onActivateProvider = { provider ->
+                        val token = authToken ?: return@HomeScreen
+                        scope.launch {
+                            busyProviderIds = busyProviderIds + provider.id
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    if (routingMode == "auto") {
+                                        setRoutingMode(bridgeBaseUrl, token, false)
+                                    }
+                                    activateAiProvider(bridgeBaseUrl, token, provider.id)
+                                }
+                            }.onSuccess {
+                                routingMode = "manual"
+                                aiProviders = aiProviders.map {
+                                    it.copy(isActive = it.id == provider.id)
+                                }
+                                activeProviderLabel = provider.label
+                                activeProviderType = provider.type
+                            }.onFailure {
+                                snack(it.message ?: "Could not switch provider")
+                            }
+                            busyProviderIds = busyProviderIds - provider.id
+                        }
                     },
                     sessionName = sessionName,
                     exportExchanges = exportExchanges,
@@ -763,6 +1182,7 @@ fun InvictusLinkScreen() {
                     loadingApprovals = loadingPendingApprovals,
                     approvals = pendingApprovals,
                     approvingIds = approvingTaskIds,
+                    denyingIds = denyingTaskIds,
                     onRefreshApprovals = {
                         scope.launch {
                             val t = authToken ?: return@launch
@@ -792,7 +1212,77 @@ fun InvictusLinkScreen() {
                             }.onFailure { snack("Approval failed") }
                             approvingTaskIds = approvingTaskIds - item.taskId
                         }
-                    }
+                    },
+                    onDeny = { item ->
+                        scope.launch {
+                            val t = authToken ?: return@launch
+                            if (!verifyBiometric()) {
+                                snack("Biometric check canceled")
+                                return@launch
+                            }
+                            denyingTaskIds = denyingTaskIds + item.taskId
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    denyPendingTask(bridgeBaseUrl, t, item.taskId)
+                                }
+                            }.onSuccess {
+                                pendingApprovals = pendingApprovals.filterNot { it.taskId == item.taskId }
+                                appendWorkflow("Denied ${item.taskId}", WorkflowKind.Error)
+                                snack("Denied")
+                            }.onFailure { snack("Deny failed") }
+                            denyingTaskIds = denyingTaskIds - item.taskId
+                        }
+                    },
+                    outboundDrafts = outboundDrafts,
+                    loadingDrafts = loadingDrafts,
+                    busyDraftIds = busyDraftIds,
+                    isPairedForDrafts = hasSession,
+                    onRefreshDrafts = { refreshDrafts(showErrors = true) },
+                    onApproveDraft = { draft ->
+                        val token = authToken ?: return@ActivityScreen
+                        scope.launch {
+                            busyDraftIds = busyDraftIds + draft.id
+                            runCatching {
+                                withContext(Dispatchers.IO) { approveDraft(bridgeBaseUrl, token, draft.id) }
+                            }.onSuccess {
+                                outboundDrafts = outboundDrafts.filterNot { it.id == draft.id }
+                                snack("Draft approved")
+                            }.onFailure { snack(it.message ?: "Approve failed") }
+                            busyDraftIds = busyDraftIds - draft.id
+                        }
+                    },
+                    onRejectDraft = { draft ->
+                        val token = authToken ?: return@ActivityScreen
+                        scope.launch {
+                            busyDraftIds = busyDraftIds + draft.id
+                            runCatching {
+                                withContext(Dispatchers.IO) { rejectDraft(bridgeBaseUrl, token, draft.id) }
+                            }.onSuccess {
+                                outboundDrafts = outboundDrafts.filterNot { it.id == draft.id }
+                                snack("Draft rejected")
+                            }.onFailure { snack(it.message ?: "Reject failed") }
+                            busyDraftIds = busyDraftIds - draft.id
+                        }
+                    },
+                    onCreateSampleDraft = {
+                        val token = authToken ?: return@ActivityScreen
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    createOutboundDraft(
+                                        bridgeBaseUrl,
+                                        token,
+                                        "email",
+                                        "Sample outbound mail",
+                                        "Draft-only test — Approve does not send until a connector is configured.",
+                                    )
+                                }
+                            }.onSuccess {
+                                refreshDrafts()
+                                snack("Draft created")
+                            }.onFailure { snack(it.message ?: "Could not create draft") }
+                        }
+                    },
                 )
 
                 BottomTab.Connection -> ConnectionScreen(
@@ -814,44 +1304,19 @@ fun InvictusLinkScreen() {
                             snack(if (d.bridgeReachable) "Bridge reachable" else "Bridge not reachable")
                         }
                     },
-                    onConnect = {
-                        scope.launch {
-                            pairingInProgress = true
-                            val d = withContext(Dispatchers.IO) {
-                                evaluateConnectionDiagnostics(context, bridgeBaseUrl)
-                            }
-                            connectionDiagnostics = d
-                            if (!d.isReady) {
-                                pairingStatus = d.statusMessage
-                                pairingInProgress = false
-                                return@launch
-                            }
-                            if (!verifyBiometric()) {
-                                pairingStatus = "Biometric check canceled."
-                                pairingInProgress = false
-                                return@launch
-                            }
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    pairSession(bridgeBaseUrl, pairingCode.trim(), currentAppVersionCode)
-                                }
-                            }.onSuccess { newSession ->
-                                session = newSession
-                                saveSession(context, newSession)
-                                saveBridgeUrl(context, bridgeBaseUrl)
-                                pairingCode = ""
-                                pairingStatus = "Paired with your PC."
-                                prefs.edit().putBoolean(PREF_SETUP_COMPLETE, true).apply()
-                                snack("Connected to your PC")
-                            }.onFailure { e ->
-                                pairingStatus = "Pairing failed: ${e.message ?: e}"
-                            }
-                            pairingInProgress = false
-                        }
-                    },
+                    onConnect = { pairWithPc() },
+                    onPairWithTicket = { url, ticket -> pairWithQrTicket(url, ticket) },
                     onDisconnect = {
                         scope.launch {
                             if (!verifyBiometric()) return@launch
+                            val tokenToRevoke = session?.token
+                            if (!tokenToRevoke.isNullOrBlank() && bridgeBaseUrl.isNotBlank()) {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        revokeSessionOnBridge(bridgeBaseUrl, tokenToRevoke)
+                                    }
+                                }
+                            }
                             session = null
                             clearSession(context)
                             pairingStatus = "Disconnected."
@@ -863,6 +1328,16 @@ fun InvictusLinkScreen() {
                 )
 
                 BottomTab.Settings -> SettingsScreen(
+                    paletteId = paletteId,
+                    themeMode = themeMode,
+                    onPaletteChange = { next ->
+                        paletteId = next
+                        savePaletteId(context, next)
+                    },
+                    onThemeModeChange = { next ->
+                        themeMode = next
+                        saveThemeMode(context, next)
+                    },
                     versionName = displayedVersionName,
                     updateStatus = updateStatus,
                     updateAvailable = updateAvailable,
@@ -875,6 +1350,8 @@ fun InvictusLinkScreen() {
                     pinnedProviderIds = pinnedProviderIds,
                     loadingProviders = loadingProviders,
                     busyProviderIds = busyProviderIds,
+                    testingProviderIds = testingProviderIds,
+                    providerHealth = providerHealth,
                     routingMode = routingMode,
                     routingBusy = routingBusy,
                     onToggleAutoRouting = { auto ->
@@ -888,11 +1365,28 @@ fun InvictusLinkScreen() {
                             }.onSuccess {
                                 routingMode = if (auto) "auto" else "manual"
                                 refreshProviders()
-                                snack(if (auto) "Auto routing on" else "Manual provider mode")
                             }.onFailure {
                                 snack(it.message ?: "Could not change routing mode")
                             }
                             routingBusy = false
+                        }
+                    },
+                    lanDiscoverEnabled = lanDiscoverEnabled,
+                    lanDiscoverBusy = lanDiscoverBusy,
+                    onToggleLanDiscover = { enabled ->
+                        val token = authToken ?: return@SettingsScreen
+                        scope.launch {
+                            lanDiscoverBusy = true
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    setLanDiscoverEnabled(bridgeBaseUrl, token, enabled)
+                                }
+                            }.onSuccess {
+                                lanDiscoverEnabled = enabled
+                            }.onFailure {
+                                snack(it.message ?: "Could not update LAN discover")
+                            }
+                            lanDiscoverBusy = false
                         }
                     },
                     isPaired = hasSession,
@@ -918,12 +1412,36 @@ fun InvictusLinkScreen() {
                                 }
                                 activeProviderLabel = provider.label
                                 activeProviderType = provider.type
-                                snack("${provider.label} is now in use")
                             }.onFailure {
                                 snack(it.message ?: "Could not switch provider")
                             }
                             busyProviderIds = busyProviderIds - provider.id
                         }
+                    },
+                    onTestProvider = { provider ->
+                        val token = authToken ?: return@SettingsScreen
+                        scope.launch {
+                            testingProviderIds = testingProviderIds + provider.id
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    testAiProvider(bridgeBaseUrl, token, provider.id)
+                                }
+                            }.onSuccess { res ->
+                                providerHealth = providerHealth + (provider.id to res)
+                                if (!res.ok) {
+                                    snack("${provider.label}: ${res.detail.ifBlank { "check failed" }}")
+                                }
+                            }.onFailure {
+                                val detail = it.message ?: "Connection check failed"
+                                providerHealth = providerHealth + (provider.id to ProviderTestResult(false, detail))
+                                snack(detail)
+                            }
+                            testingProviderIds = testingProviderIds - provider.id
+                        }
+                    },
+                    onEditProvider = { provider ->
+                        editProviderError = ""
+                        editingProvider = provider
                     },
                     onDeleteProvider = { provider ->
                         val token = authToken ?: return@SettingsScreen
@@ -1005,6 +1523,58 @@ fun InvictusLinkScreen() {
                             busyRuleIds = busyRuleIds - rule.id
                         }
                     },
+                    memoryEntries = memoryEntries,
+                    loadingMemory = loadingMemory,
+                    addingMemory = addingMemory,
+                    activeProviderType = activeProviderType,
+                    onRefreshMemory = { refreshMemory(showErrors = true) },
+                    onAddMemory = { providerKey, text ->
+                        val token = authToken ?: return@SettingsScreen
+                        scope.launch {
+                            addingMemory = true
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    addMemoryEntry(bridgeBaseUrl, token, providerKey, text)
+                                }
+                            }.onSuccess {
+                                refreshMemory()
+                                snack("Memory saved")
+                            }.onFailure {
+                                snack(it.message ?: "Could not save memory")
+                            }
+                            addingMemory = false
+                        }
+                    },
+                    onDeleteMemory = { entry ->
+                        val token = authToken ?: return@SettingsScreen
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    deleteMemoryEntry(bridgeBaseUrl, token, entry.id)
+                                }
+                            }.onSuccess {
+                                memoryEntries = memoryEntries.filterNot { it.id == entry.id }
+                                snack("Forgot")
+                            }.onFailure {
+                                snack(it.message ?: "Could not delete memory")
+                            }
+                        }
+                    },
+                    onClearMemory = { providerKey ->
+                        val token = authToken ?: return@SettingsScreen
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    clearMemoryForProvider(bridgeBaseUrl, token, providerKey)
+                                }
+                            }.onSuccess {
+                                memoryEntries = emptyList()
+                                snack("Memory cleared")
+                            }.onFailure {
+                                snack(it.message ?: "Could not clear memory")
+                            }
+                        }
+                    },
                     projects = projects,
                     crashLog = crashLog,
                     sendingCrashLog = sendingCrashLog,
@@ -1047,12 +1617,14 @@ fun InvictusLinkScreen() {
                                     savePendingUpdateInfo(context, info)
                                     updateAvailable = true
                                     updateUrl = info.apkUrl
+                                    updateSha256 = info.sha256
                                     updateStatus = "Update available: v${info.versionName}"
                                     snack("Update available")
                                 } else {
                                     clearPendingUpdateInfo(context)
                                     updateAvailable = false
                                     updateUrl = ""
+                                    updateSha256 = null
                                     updateStatus = "You're on the latest version."
                                 }
                             }.onFailure {
@@ -1066,8 +1638,14 @@ fun InvictusLinkScreen() {
                             installingUpdate = true
                             runCatching {
                                 val url = resolveApkUrl(bridgeBaseUrl, updateUrl)
+                                val expectedSha256 = updateSha256
                                 withContext(Dispatchers.IO) {
-                                    downloadAndInstallUpdate(context, url, currentAppVersionCode)
+                                    downloadAndInstallUpdate(
+                                        context = context,
+                                        apkUrl = url,
+                                        currentVersionCode = currentAppVersionCode,
+                                        expectedSha256 = expectedSha256,
+                                    )
                                 }
                             }.onSuccess {
                                 clearPendingUpdateInfo(context)
@@ -1115,10 +1693,130 @@ fun InvictusLinkScreen() {
             }
         }
 
+        editingProvider?.let { target ->
+            EditProviderDialog(
+                provider = target,
+                saving = savingProviderEdit,
+                errorMessage = editProviderError,
+                onSave = { newLabel, newModel, newBaseUrl, newApiKey ->
+                    val token = authToken
+                    if (token.isNullOrBlank()) {
+                        editProviderError = "Pair with your PC first."
+                        return@EditProviderDialog
+                    }
+                    scope.launch {
+                        savingProviderEdit = true
+                        editProviderError = ""
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                updateAiProvider(
+                                    baseUrl = bridgeBaseUrl,
+                                    token = token,
+                                    providerId = target.id,
+                                    label = newLabel,
+                                    apiKey = newApiKey,
+                                    providerBaseUrl = newBaseUrl,
+                                    model = newModel,
+                                )
+                            }
+                        }.onSuccess { updated ->
+                            aiProviders = aiProviders.map { if (it.id == updated.id) updated else it }
+                            if (updated.isActive) {
+                                activeProviderLabel = updated.label
+                            }
+                            editingProvider = null
+                            snack("${updated.label} updated")
+                        }.onFailure {
+                            editProviderError = it.message ?: "Could not update provider"
+                        }
+                        savingProviderEdit = false
+                    }
+                },
+                onDismiss = {
+                    editingProvider = null
+                    editProviderError = ""
+                },
+            )
+        }
+
         if (showAddProviderDialog) {
+            LaunchedEffect(showAddProviderDialog, lanDiscoverEnabled, authToken, bridgeBaseUrl) {
+                val token = authToken
+                if (token.isNullOrBlank()) {
+                    discoverScanning = false
+                    discoverResults = emptyList()
+                    discoverError = null
+                    return@LaunchedEffect
+                }
+                if (!lanDiscoverEnabled) {
+                    runCatching {
+                        withContext(Dispatchers.IO) { stopLocalDiscover(bridgeBaseUrl, token) }
+                    }
+                    discoverScanning = false
+                    discoverResults = emptyList()
+                    discoverError = null
+                    return@LaunchedEffect
+                }
+                runCatching {
+                    withContext(Dispatchers.IO) { startLocalDiscover(bridgeBaseUrl, token) }
+                }.onSuccess { status ->
+                    discoverScanning = status.scanning
+                    discoverResults = status.results
+                    discoverError = status.error
+                }.onFailure {
+                    discoverError = it.message
+                    discoverScanning = false
+                }
+                while (true) {
+                    delay(700)
+                    val status = runCatching {
+                        withContext(Dispatchers.IO) { fetchLocalDiscover(bridgeBaseUrl, token) }
+                    }.getOrNull() ?: break
+                    discoverScanning = status.scanning
+                    discoverResults = status.results
+                    discoverError = status.error
+                    if (!status.scanning) break
+                }
+            }
+            DisposableEffect(Unit) {
+                onDispose {
+                    val token = authToken
+                    if (!token.isNullOrBlank()) {
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) { stopLocalDiscover(bridgeBaseUrl, token) }
+                            }
+                        }
+                    }
+                    discoverScanning = false
+                    discoverResults = emptyList()
+                    discoverError = null
+                }
+            }
             AddProviderDialog(
                 connecting = addingProvider,
                 statusMessage = addProviderStatus,
+                lanDiscoverEnabled = lanDiscoverEnabled,
+                lanDiscoverBusy = lanDiscoverBusy,
+                discoverScanning = discoverScanning,
+                discoverResults = discoverResults,
+                discoverError = discoverError,
+                onToggleLanDiscover = { enabled ->
+                    val token = authToken ?: return@AddProviderDialog
+                    scope.launch {
+                        lanDiscoverBusy = true
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                setLanDiscoverEnabled(bridgeBaseUrl, token, enabled)
+                            }
+                        }.onSuccess {
+                            lanDiscoverEnabled = enabled
+                        }.onFailure {
+                            snack(it.message ?: "Could not update LAN discover")
+                        }
+                        lanDiscoverBusy = false
+                    }
+                },
                 onConnect = { type, apiKey, providerBaseUrl, model ->
                     val token = authToken
                     if (token.isNullOrBlank()) {
@@ -1130,6 +1828,7 @@ fun InvictusLinkScreen() {
                         addProviderStatus = "Connecting…"
                         runCatching {
                             withContext(Dispatchers.IO) {
+                                stopLocalDiscover(bridgeBaseUrl, token)
                                 addAiProvider(
                                     baseUrl = bridgeBaseUrl,
                                     token = token,
@@ -1170,19 +1869,39 @@ fun InvictusLinkScreen() {
                 onBridgeUrlChange = { bridgeBaseUrl = it },
                 pairingCode = pairingCode,
                 onPairingCodeChange = { pairingCode = it },
+                pairingInProgress = pairingInProgress,
+                pairingStatus = pairingStatus,
                 onNext = { setupStep += 1 },
                 onBack = { if (setupStep > 0) setupStep -= 1 },
                 onFinish = {
-                    prefs.edit().putBoolean(PREF_SETUP_COMPLETE, true).apply()
-                    showSetupWizard = false
-                    currentTab = BottomTab.Connection
+                    pairWithPc(
+                        onPaired = {
+                            showSetupWizard = false
+                            currentTab = BottomTab.Connection
+                        },
+                    )
                 },
                 onDismiss = {
-                    prefs.edit().putBoolean(PREF_SETUP_COMPLETE, true).apply()
+                    // Skip leaves setup incomplete so the wizard can return until pairing succeeds.
                     showSetupWizard = false
                 },
+                onOpenTailscale = { openTailscaleApp(context) },
             )
         }
         }
     }
+}
+
+/** True only when the PC actually returned an empty provider list. Fetch failure does not nag. */
+internal fun shouldOfferProviderNextStep(providers: List<AiProviderInfo>?): Boolean =
+    providers != null && providers.isEmpty()
+
+/** Filters chat turns so each PC session shows only its own conversation log. */
+internal fun filterHistoryForSession(
+    history: List<PromptExchange>,
+    activeSessionId: String,
+    defaultProjectId: String,
+): List<PromptExchange> = history.filter { ex ->
+    ex.projectId == activeSessionId ||
+        (ex.projectId.isBlank() && activeSessionId == defaultProjectId)
 }

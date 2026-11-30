@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import type express from "express";
-import { requireAuth } from "../bridgeAuth.js";
+import { pruneExpiredSessions, requireAuth } from "../bridgeAuth.js";
 import {
   BACKUP_SCRIPT_PATH,
   BUILD_SCRIPT_PATH,
@@ -16,12 +16,28 @@ import {
   buildTodayDigest,
   now,
   queue,
+  sessionByToken,
   tasks,
 } from "../bridgeState.js";
 import { spawnHiddenPowershellFile } from "../processUtils.js";
 import { getPendingApprovals, workerLoop } from "../bridgeTasks.js";
 
 export function registerAdminRoutes(app: express.Application) {
+  app.get("/admin/sessions/count", (req, res) => {
+    try {
+      requireAuth(req);
+      pruneExpiredSessions();
+      res.json({ count: sessionByToken.size });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message === "unauthorized") {
+        res.status(401).json({ error: "unauthorized" });
+        return;
+      }
+      res.status(400).json({ error: message });
+    }
+  });
+
   app.get("/admin/pending-approvals", (req, res) => {
     try {
       requireAuth(req);
@@ -76,6 +92,44 @@ export function registerAdminRoutes(app: express.Application) {
     }
   });
 
+  app.post("/admin/pending-approvals/:taskId/deny", (req, res) => {
+    try {
+      requireAuth(req);
+      const task = tasks.get(req.params.taskId);
+      if (!task) {
+        res.status(404).json({ error: "task not found" });
+        return;
+      }
+      if (task.status !== "awaiting_approval") {
+        res.status(409).json({ error: "task is not awaiting approval" });
+        return;
+      }
+      const queuedIdx = queue.indexOf(task.taskId);
+      if (queuedIdx >= 0) queue.splice(queuedIdx, 1);
+      task.status = "error";
+      task.error = "Denied by user.";
+      task.updatedAt = now();
+      appendUpdateLog("task_denied", {
+        taskId: task.taskId,
+        projectId: task.projectId,
+        ip: req.ip,
+      });
+      res.status(200).json({
+        ok: true,
+        taskId: task.taskId,
+        status: task.status,
+        error: task.error,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message === "unauthorized") {
+        res.status(401).json({ error: "unauthorized" });
+        return;
+      }
+      res.status(400).json({ error: message });
+    }
+  });
+
   app.get("/admin/daily-digest", (req, res) => {
     try {
       requireAuth(req);
@@ -98,7 +152,7 @@ export function registerAdminRoutes(app: express.Application) {
         return;
       }
       if (!fs.existsSync(BUILD_SCRIPT_PATH)) {
-        res.status(500).json({ error: `Build script not found: ${BUILD_SCRIPT_PATH}` });
+        res.status(500).json({ error: "Build script not found on PC" });
         return;
       }
 
@@ -113,25 +167,35 @@ export function registerAdminRoutes(app: express.Application) {
       });
 
       const baseUrl = process.env.PUBLIC_URL?.trim() || DEFAULT_QR_URL.replace(/\/$/, "");
-      const child = spawnHiddenPowershellFile(
-        BUILD_SCRIPT_PATH,
-        [
-          "-ProjectRoot",
-          PROJECT_ROOT,
-          "-BaseUrl",
-          baseUrl,
-          "-BridgeDownloadDir",
-          DOWNLOAD_DIR,
-          "-AutoBump",
-        ],
-        {
-          cwd: PROJECT_ROOT,
-          env: {
-            ...process.env,
-            INVICTUS_APPS_ROOT: PROJECT_ROOT,
+      let child;
+      try {
+        child = spawnHiddenPowershellFile(
+          BUILD_SCRIPT_PATH,
+          [
+            "-ProjectRoot",
+            PROJECT_ROOT,
+            "-BaseUrl",
+            baseUrl,
+            "-BridgeDownloadDir",
+            DOWNLOAD_DIR,
+            "-AutoBump",
+          ],
+          {
+            cwd: PROJECT_ROOT,
+            env: {
+              ...process.env,
+              INVICTUS_APPS_ROOT: PROJECT_ROOT,
+            },
           },
-        },
-      );
+        );
+      } catch (spawnErr) {
+        buildJob.status = "error";
+        buildJob.endedAt = now();
+        buildJob.updatedAt = now();
+        buildJob.error = `Failed to start build: ${spawnErr instanceof Error ? spawnErr.message : String(spawnErr)}`;
+        res.status(500).json({ error: buildJob.error });
+        return;
+      }
 
       child.stdout?.on("data", (data) => {
         buildJob.updatedAt = now();
@@ -183,40 +247,70 @@ export function registerAdminRoutes(app: express.Application) {
     }
   });
 
+  let backupInProgress = false;
+
   app.post("/admin/backup-app", (req, res) => {
+    let acquiredBackupLock = false;
     try {
       requireAuth(req);
-      if (!fs.existsSync(BACKUP_SCRIPT_PATH)) {
-        res.status(500).json({ error: `Backup script not found: ${BACKUP_SCRIPT_PATH}` });
+      if (backupInProgress) {
+        res.status(409).json({ error: "backup already running" });
         return;
       }
+      if (!fs.existsSync(BACKUP_SCRIPT_PATH)) {
+        res.status(500).json({ error: "Backup script not found on PC" });
+        return;
+      }
+      backupInProgress = true;
+      acquiredBackupLock = true;
       const child = spawnHiddenPowershellFile(
         BACKUP_SCRIPT_PATH,
         ["-ProjectRoot", PROJECT_ROOT],
         { cwd: PROJECT_ROOT, env: process.env },
       );
       let output = "";
-      child.stdout?.on("data", (d) => {
-        output += d.toString();
-      });
-      child.stderr?.on("data", (d) => {
-        output += d.toString();
-      });
+      let responded = false;
+      const finish = (statusCode: number, body: Record<string, unknown>) => {
+        if (responded) return;
+        responded = true;
+        backupInProgress = false;
+        acquiredBackupLock = false;
+        clearTimeout(timeoutHandle);
+        if (!res.headersSent) {
+          res.status(statusCode).json(body);
+        }
+      };
+      const timeoutHandle = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+        finish(504, { error: "Backup timed out" });
+      }, 120_000);
+
+      const appendCap = (chunk: string) => {
+        output = `${output}${chunk}`.slice(-16 * 1024);
+      };
+      child.stdout?.on("data", (d) => appendCap(d.toString()));
+      child.stderr?.on("data", (d) => appendCap(d.toString()));
       child.on("exit", (code) => {
         if (code === 0) {
           const match = output.match(/Archived to (.+)/);
-          res.status(200).json({
-            ok: true,
-            path: match?.[1]?.trim() ?? "backup created",
-          });
+          const rawArchived = match?.[1]?.trim();
+          const label = rawArchived ? rawArchived.split(/[\\/]/).pop() || "backup created" : "backup created";
+          finish(200, { ok: true, path: label });
         } else {
-          res.status(500).json({ error: output.trim() || `Backup exited with code ${code}` });
+          finish(500, { error: `Backup exited with code ${code ?? "unknown"}` });
         }
       });
-      child.on("error", (err) => {
-        res.status(500).json({ error: err.message });
+      child.on("error", () => {
+        finish(500, { error: "Failed to start backup script" });
       });
     } catch (err) {
+      if (acquiredBackupLock) {
+        backupInProgress = false;
+      }
       const message = err instanceof Error ? err.message : String(err);
       if (message === "unauthorized") {
         res.status(401).json({ error: "unauthorized" });

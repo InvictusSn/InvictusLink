@@ -78,7 +78,7 @@ internal fun addLinkRule(
 
 internal fun setRuleEnabled(baseUrl: String, token: String, ruleId: String, enabled: Boolean) {
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/api/rules/$ruleId"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/rules/${encodePathSegment(ruleId)}"
     val body = JSONObject().put("enabled", enabled).toString()
     val response = LinkHttp.patchJson(url, body, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
     if (response.code !in 200..299) {
@@ -90,7 +90,7 @@ internal fun setRuleEnabled(baseUrl: String, token: String, ruleId: String, enab
 
 internal fun deleteLinkRule(baseUrl: String, token: String, ruleId: String) {
     val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-    val url = "${normalizedBaseUrl.trimEnd('/')}/api/rules/$ruleId"
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/rules/${encodePathSegment(ruleId)}"
     val response = LinkHttp.delete(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
     if (response.code !in 200..299) {
         val err = runCatching { JSONObject(response.body).optString("error") }
@@ -229,4 +229,206 @@ internal fun exportConversationToPc(
     }
     val json = JSONObject(response.body)
     return json.optString("path", "exports/")
+}
+
+// --- Assistant memory ---
+
+private fun parseMemoryEntry(item: JSONObject): AssistantMemoryEntry =
+    AssistantMemoryEntry(
+        id = item.optString("id", ""),
+        providerKey = item.optString("providerKey", ""),
+        projectId = item.optString("projectId", "").takeIf { it.isNotBlank() },
+        text = item.optString("text", ""),
+        createdAt = item.optLong("createdAt", 0L),
+        updatedAt = item.optLong("updatedAt", 0L),
+    )
+
+internal fun fetchMemory(
+    baseUrl: String,
+    token: String,
+    providerKey: String? = null,
+    projectId: String? = null,
+): List<AssistantMemoryEntry> {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val qs = buildString {
+        if (!providerKey.isNullOrBlank()) append("providerKey=").append(java.net.URLEncoder.encode(providerKey, "UTF-8"))
+        if (!projectId.isNullOrBlank()) {
+            if (isNotEmpty()) append('&')
+            append("projectId=").append(java.net.URLEncoder.encode(projectId, "UTF-8"))
+        }
+    }
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/memory" + if (qs.isNotEmpty()) "?$qs" else ""
+    val response = LinkHttp.get(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        throw RuntimeException("Load memory failed (${response.code})")
+    }
+    val arr = JSONObject(response.body).optJSONArray("entries") ?: return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val entry = parseMemoryEntry(item)
+            if (entry.id.isNotBlank()) add(entry)
+        }
+    }
+}
+
+internal fun addMemoryEntry(
+    baseUrl: String,
+    token: String,
+    providerKey: String,
+    text: String,
+    projectId: String? = null,
+): AssistantMemoryEntry {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/memory"
+    val body = JSONObject().apply {
+        put("providerKey", providerKey)
+        put("text", text)
+        if (!projectId.isNullOrBlank()) put("projectId", projectId)
+    }
+    val response = LinkHttp.postJson(url, body.toString(), token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Add memory failed (${response.code})")
+    }
+    return parseMemoryEntry(JSONObject(response.body))
+}
+
+internal fun deleteMemoryEntry(baseUrl: String, token: String, id: String) {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/memory/${encodePathSegment(id)}"
+    val response = LinkHttp.delete(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        throw RuntimeException("Delete memory failed (${response.code})")
+    }
+}
+
+internal fun clearMemoryForProvider(baseUrl: String, token: String, providerKey: String) {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/memory/clear"
+    val body = JSONObject().put("providerKey", providerKey).toString()
+    val response = LinkHttp.postJson(url, body, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        throw RuntimeException("Clear memory failed (${response.code})")
+    }
+}
+
+// --- Outbound drafts ---
+
+private fun parseDraft(item: JSONObject): OutboundDraft =
+    OutboundDraft(
+        id = item.optString("id", ""),
+        kind = item.optString("kind", "other"),
+        title = item.optString("title", ""),
+        summary = item.optString("summary", ""),
+        status = item.optString("status", "pending"),
+        createdAt = item.optLong("createdAt", 0L),
+        result = item.optString("result", "").takeIf { it.isNotBlank() },
+    )
+
+internal fun fetchDrafts(baseUrl: String, token: String, status: String? = "pending"): List<OutboundDraft> {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val qs = if (!status.isNullOrBlank()) "?status=${java.net.URLEncoder.encode(status, "UTF-8")}" else ""
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/drafts$qs"
+    val response = LinkHttp.get(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) throw RuntimeException("Load drafts failed (${response.code})")
+    val arr = JSONObject(response.body).optJSONArray("drafts") ?: return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val d = parseDraft(item)
+            if (d.id.isNotBlank()) add(d)
+        }
+    }
+}
+
+internal fun approveDraft(baseUrl: String, token: String, id: String): OutboundDraft {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/drafts/${encodePathSegment(id)}/approve"
+    val response = LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 8000, readTimeoutMs = 15000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Approve draft failed (${response.code})")
+    }
+    return parseDraft(JSONObject(response.body))
+}
+
+internal fun rejectDraft(baseUrl: String, token: String, id: String): OutboundDraft {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/drafts/${encodePathSegment(id)}/reject"
+    val response = LinkHttp.postEmptyJson(url, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Reject draft failed (${response.code})")
+    }
+    return parseDraft(JSONObject(response.body))
+}
+
+internal fun createOutboundDraft(
+    baseUrl: String,
+    token: String,
+    kind: String,
+    title: String,
+    summary: String,
+): OutboundDraft {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/drafts"
+    val body = JSONObject()
+        .put("kind", kind)
+        .put("title", title)
+        .put("summary", summary)
+        .toString()
+    val response = LinkHttp.postJson(url, body, token, connectTimeoutMs = 8000, readTimeoutMs = 8000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Create draft failed (${response.code})")
+    }
+    return parseDraft(JSONObject(response.body))
+}
+
+// --- Image generation ---
+
+data class GeneratedImageResult(
+    val path: String,
+    val fileName: String,
+    val providerLabel: String,
+    val prompt: String,
+)
+
+internal fun generateImageOnBridge(
+    baseUrl: String,
+    token: String,
+    prompt: String,
+    projectId: String?,
+): GeneratedImageResult {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl)
+    val url = "${normalizedBaseUrl.trimEnd('/')}/api/images/generate"
+    val body = JSONObject().apply {
+        put("prompt", prompt)
+        if (!projectId.isNullOrBlank()) put("projectId", projectId)
+    }
+    val response = LinkHttp.postJson(url, body.toString(), token, connectTimeoutMs = 15000, readTimeoutMs = 120_000)
+    if (response.code !in 200..299) {
+        val err = runCatching { JSONObject(response.body).optString("error") }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+        throw RuntimeException(err ?: "Image generation failed (${response.code})")
+    }
+    val json = JSONObject(response.body)
+    return GeneratedImageResult(
+        path = json.optString("path", ""),
+        fileName = json.optString("fileName", ""),
+        providerLabel = json.optString("providerLabel", ""),
+        prompt = json.optString("prompt", prompt),
+    )
+}
+
+internal fun generatedImageUrl(baseUrl: String, projectId: String, relativePath: String): String {
+    val normalizedBaseUrl = normalizeBaseUrl(baseUrl).trimEnd('/')
+    val encPath = java.net.URLEncoder.encode(relativePath, "UTF-8")
+    val encProject = java.net.URLEncoder.encode(projectId, "UTF-8")
+    return "$normalizedBaseUrl/api/images/file?projectId=$encProject&path=$encPath"
 }

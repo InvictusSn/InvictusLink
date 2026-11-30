@@ -11,12 +11,14 @@ import {
 import {
   getWorkspaceRoot,
   isPathInsideRoot,
+  isStrictlyInsideRoot,
   loadLinkSessions,
   reloadProjectRegistry,
   resolveSessionCwd,
   saveLinkSessions,
 } from "../bridgeProjects.js";
 import { resetGrokThread } from "../grokThreads.js";
+import { resetChatThreadsForProject } from "../chatThreads.js";
 
 export function registerSessionRoutes(app: express.Application) {
   app.post("/api/sessions", (req, res) => {
@@ -30,11 +32,12 @@ export function registerSessionRoutes(app: express.Application) {
       fs.mkdirSync(cwd, { recursive: true });
       const name =
         parsed.name?.trim() || `Session ${sessions.length + 1}`;
-      sessions.push({ id, name, createdAt: Date.now() });
+      sessions.push({ id, name, createdAt: Date.now(), managed: true });
       saveLinkSessions(sessions);
       reloadProjectRegistry();
-      appendUpdateLog("link_session_created", { id, name, cwd });
-      res.status(201).json({ id, name, cwd });
+      appendUpdateLog("link_session_created", { id, name });
+      // Do not leak absolute PC filesystem paths in the HTTP response.
+      res.status(201).json({ id, name });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const status = message === "unauthorized" ? 401 : 400;
@@ -63,16 +66,18 @@ export function registerSessionRoutes(app: express.Application) {
         res.status(400).json({ error: "invalid session path" });
         return;
       }
-      const isWorkspaceRoot =
-        path.resolve(cwd) === path.resolve(workspaceRoot);
-      if (!isWorkspaceRoot) {
+      // Only delete folders explicitly created by POST /api/sessions (never wipe unmanaged repos, symlinks, or .git dirs).
+      const hasGitDir = fs.existsSync(path.join(cwd, ".git"));
+      const isSymlink = fs.existsSync(cwd) && fs.lstatSync(cwd).isSymbolicLink();
+      if (session.managed === true && isStrictlyInsideRoot(cwd, workspaceRoot) && !hasGitDir && !isSymlink) {
         fs.rmSync(cwd, { recursive: true, force: true });
       }
       sessions.splice(index, 1);
       saveLinkSessions(sessions);
       resetGrokThread(sessionId);
+      resetChatThreadsForProject(sessionId);
       reloadProjectRegistry();
-      appendUpdateLog("link_session_deleted", { id: sessionId, cwd });
+      appendUpdateLog("link_session_deleted", { id: sessionId });
       res.status(200).json({ ok: true, id: sessionId });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
