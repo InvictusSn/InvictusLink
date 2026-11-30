@@ -9,7 +9,7 @@ Run **Cursor**, **xAI Grok**, **Claude**, **OpenAI**, **Gemini**, or local **Oll
 
 [![Release](https://img.shields.io/github/v/release/InvictusSn/InvictusLink?label=Release&color=6678F2)](https://github.com/InvictusSn/InvictusLink/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-34D399.svg)](LICENSE)
-[![Security](https://img.shields.io/badge/Security-5%20OWASP%20Audits%20%C2%B7%2041%20Tests-34D399)](#-security--privacy-built-for-zero-blind-trust)
+[![Security](https://img.shields.io/badge/Security-5%20OWASP%20Audits%20%C2%B7%2038%20Tests-34D399)](#-security--privacy-built-for-zero-blind-trust)
 [![Android 8+](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-34D399)](https://github.com/InvictusSn/InvictusLink/releases)
 [![Release APK](https://img.shields.io/badge/Release%20APK-3.26%20MB%20(R8)-6678F2)](https://github.com/InvictusSn/InvictusLink/releases)
 [![Themes](https://img.shields.io/badge/Themes-6%20WCAG%20AA-E09F4B)](#-6-handcrafted-themes)
@@ -54,7 +54,7 @@ Invictus Link v3 is a ground-up modernization across **visual polish, onboarding
 | **Android App** *(Native Kotlin / Compose)* | Full-width **Pure Canvas** chat, auto-expanding pill composer, bottom-sheet provider switcher, on-device **Voice dictation & TTS**, swipeable Activity tabs, adaptive tablet/foldable rail, and an **80% smaller R8 APK (3.26 MB)** with **SHA-256 verified OTA updates**. |
 | **Desktop Web Workspace** *(New in v3!)* | A complete, **100% offline React 19 workspace** served straight from your PC bridge at `http://127.0.0.1:3003` — 3-column layout, live SSE streaming, Provider Studio, `Ctrl+K` Command Palette, Approvals, Rules & `[[Vault]]`, Spending dashboard, and collapsible Bridge Inspector. |
 | **LinkBridge Desktop Companion** *(New in v3!)* | Sandboxed **Electron companion app** (`Invictus Link.exe` for Windows) with a **2-minute First-Run Setup Wizard** (Tailscale auto-detect & 1-click install, folder picker, auto-generated `BRIDGE_TOKEN`), **1-scan expiring QR pairing**, System Tray controls, live sanitized logs, and native desktop approval alerts. |
-| **Security & Hardening** *(Major v3 Overhaul!)* | **24 baseline security & reliability fixes + 5 independent OWASP audit rounds** — fail-closed path jailing, single-use 120s pairing tickets, timing-safe auth & coupled rate limits, SSRF defenses, strict offline CSP, sandboxed Electron IPC, biometric approval gates, and **41 automated security & unit tests** in CI. |
+| **Security & Hardening** *(Major v3 Overhaul!)* | **24 baseline security & reliability fixes + 5 independent OWASP audit rounds** — fail-closed path jailing, single-use 120s pairing tickets, timing-safe auth & coupled rate limits, SSRF defenses, strict offline CSP, sandboxed Electron IPC, biometric approval gates, and **38 automated security & unit tests** in CI. |
 | **6 Unified Themes** *(New in v3!)* | Powered by one canonical W3C token source (`design/tokens.json`): **Invictus Meridian**, **Obsidian Command**, and **Solstice Atelier** in both **Dark** and **Light** modes — all **WCAG 2.1 AA contrast-verified**. |
 
 ---
@@ -77,7 +77,7 @@ Giving your phone remote control over an AI coding agent on your PC demands real
 | **SSRF, `/qr` & Cryptographic OTA Integrity** | Provider base URLs and image downloads validate against private/metadata IPs (including IPv4-mapped IPv6) with `redirect: "error"`. The `/qr` route enforces a strict host/port/scheme allowlist with `default-src 'none'` CSP. Android verifies the live **SHA-256 checksum** from `/download/latest.json` before installing any OTA APK update. |
 
 ### What Changed Under the Hood Since v2.0
-- **29 automated Bridge security & API integration tests** (`bridge/test/security-and-api.test.mjs`) + **12 Android JVM unit tests** (`LinkUnitTests.kt`) continuously verified in GitHub Actions CI.
+- **26 automated Bridge security & API integration tests** (`bridge/test/security-and-api.test.mjs`) + **12 Android JVM unit tests** (`LinkUnitTests.kt`) continuously verified in GitHub Actions CI.
 - **Upgraded pairing security:** Replaced manual token typing with single-use, 2-minute expiring loopback pairing tickets — safer *and* faster.
 - **Closed subtle Windows & web attack surfaces:** Hardened symlink/junction containment, Windows reserved-name sanitization, pre-auth body parser ordering, header-only SSE authentication, `POST /admin/pending-approvals/:taskId/deny`, and `Private`-profile-only Windows Firewall setup.
 
@@ -117,7 +117,7 @@ Every surface — **Android**, **Desktop Web Workspace**, and **LinkBridge Compa
 | **Network path** | Public vendor relay | **Your private VPN** (Tailscale or WireGuard) |
 | **Dangerous commands** | Often run unattended | **Biometric & manual approval gates** before execution |
 | **Desktop & mobile sync** | Fragmented or browser-only | **Native Android + Offline Web Workspace + Electron Tray App** |
-| **Security auditability** | Closed black box | **MIT Open Source + 5 OWASP audits + 41 automated tests** |
+| **Security auditability** | Closed black box | **MIT Open Source + 5 OWASP audits + 38 automated tests** |
 
 ---
 
@@ -177,7 +177,7 @@ For detailed walkthroughs, start with [START_HERE.txt](START_HERE.txt), [PC_BRID
 Because Invictus Link connects directly to the coding agent on your PC, you aren't locked into someone else's roadmap — **you can literally text the app a new feature and watch it rewrite, compile, and update itself**:
 
 1. Text your PC agent a tweak from your phone (a brand-new color palette, custom shortcut, or whole new screen).
-2. Your PC agent edits the code, verifies contrast & tests (**41/41**), compiles a **3.26 MB R8 APK**, and publishes it to your local bridge.
+2. Your PC agent edits the code, verifies contrast & tests (**38/38**), compiles a **3.26 MB R8 APK**, and publishes it to your local bridge.
 3. Tap **Settings → Install Update** on your phone (SHA-256 verified before install) — your new feature is live in seconds, with zero USB cable or app store wait.
 
 <!--
@@ -195,7 +195,7 @@ Because Invictus Link connects directly to the coding agent on your PC, you aren
 | Path | Description |
 | :--- | :--- |
 | [android/](android/) | Native Android app (Kotlin, Jetpack Compose, Material 3, R8 release config, 12 JVM unit tests) |
-| [bridge/](bridge/) | Node.js / Express PC Bridge (multi-provider router, SSE streaming, pairing tickets, approvals, memory, 29 security & API tests) |
+| [bridge/](bridge/) | Node.js / Express PC Bridge (multi-provider router, SSE streaming, pairing tickets, approvals, memory, 26 security & API tests) |
 | [web/](web/) | Offline React 19 + Vite 6 + Tailwind v4 Desktop Web Workspace |
 | [LinkBridge/](LinkBridge/) | Sandboxed Electron Windows Desktop Companion (First-Run Wizard, System Tray, 1-scan QR pairing, live logs, bundled bridge manager) |
 | [design/](design/) | Canonical W3C design tokens (`tokens.json`) powering all 6 themes across every platform |
@@ -216,7 +216,7 @@ Invictus Link includes automated security, contrast, and unit checks (also enfor
 # Shared tokens (WCAG 2.1 AA contrast check across all 6 themes) + Offline Web Workspace build
 node scripts/build-web-to-bridge.mjs
 
-# Bridge TypeScript build + 29 security & API integration tests
+# Bridge TypeScript build + 26 security & API integration tests
 npm --prefix bridge test
 
 # Android JVM unit tests (12 tests including QR payload & Markdown security checks)
