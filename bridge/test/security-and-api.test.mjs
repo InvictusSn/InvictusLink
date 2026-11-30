@@ -54,8 +54,9 @@ fs.writeFileSync(path.join(vaultDir, "notes", "secret.txt"), "NOT_MARKDOWN");
 
 let symlinkCreated = false;
 const symlinkTargetDir = path.join(genDir, "escape-dir");
+const dirLinkType = process.platform === "win32" ? "junction" : "dir";
 try {
-  fs.symlinkSync(siblingDir, symlinkTargetDir, "junction");
+  fs.symlinkSync(siblingDir, symlinkTargetDir, dirLinkType);
   symlinkCreated = true;
 } catch {
   // Some restricted Windows environments disallow junctions/symlinks.
@@ -256,24 +257,34 @@ test("#3 isPathInsideRoot & isStrictlyInsideRoot reject cross-drive, UNC, siblin
   process.env.LINK_SESSIONS_PATH = linkSessionsPath;
   const { isPathInsideRoot, isStrictlyInsideRoot } = await import(distUrl("bridgeProjects.js"));
 
-  assert.equal(isPathInsideRoot("C:\\root\\sub\\a.txt", "C:\\root"), true);
-  assert.equal(isPathInsideRoot("C:\\root", "C:\\root"), true);
-  assert.equal(isStrictlyInsideRoot("C:\\root", "C:\\root"), false);
-  assert.equal(isStrictlyInsideRoot("c:\\root", "C:\\ROOT"), false);
-  assert.equal(isStrictlyInsideRoot("C:\\root\\sub", "C:\\ROOT"), true);
-  assert.equal(isPathInsideRoot("D:\\evil\\a.txt", "C:\\root"), false);
-  assert.equal(isPathInsideRoot("\\\\server\\share\\x", "C:\\root"), false);
-  assert.equal(isPathInsideRoot("C:\\root-secret\\a.txt", "C:\\root"), false);
-  assert.equal(isPathInsideRoot("C:\\root\\..\\outside", "C:\\root"), false);
-  assert.equal(isPathInsideRoot("C:\\root\\a\0b", "C:\\root"), false);
-  assert.equal(isPathInsideRoot("", "C:\\root"), false);
+  const sampleRoot = path.join(tmpRoot, "jail-root");
+  assert.equal(isPathInsideRoot(path.join(sampleRoot, "sub", "a.txt"), sampleRoot), true);
+  assert.equal(isPathInsideRoot(sampleRoot, sampleRoot), true);
+  assert.equal(isStrictlyInsideRoot(sampleRoot, sampleRoot), false);
+  assert.equal(isStrictlyInsideRoot(path.join(sampleRoot, "sub"), sampleRoot), true);
+  assert.equal(isPathInsideRoot(path.join(`${sampleRoot}-secret`, "a.txt"), sampleRoot), false);
+  assert.equal(isPathInsideRoot(path.join(sampleRoot, "..", "outside"), sampleRoot), false);
+  assert.equal(isPathInsideRoot(path.join(sampleRoot, "a\0b"), sampleRoot), false);
+  assert.equal(isPathInsideRoot("", sampleRoot), false);
+
+  if (process.platform === "win32") {
+    assert.equal(isPathInsideRoot("C:\\root\\sub\\a.txt", "C:\\root"), true);
+    assert.equal(isPathInsideRoot("C:\\root", "C:\\root"), true);
+    assert.equal(isStrictlyInsideRoot("C:\\root", "C:\\root"), false);
+    assert.equal(isStrictlyInsideRoot("c:\\root", "C:\\ROOT"), false);
+    assert.equal(isStrictlyInsideRoot("C:\\root\\sub", "C:\\ROOT"), true);
+    assert.equal(isPathInsideRoot("D:\\evil\\a.txt", "C:\\root"), false);
+    assert.equal(isPathInsideRoot("\\\\server\\share\\x", "C:\\root"), false);
+    assert.equal(isPathInsideRoot("C:\\root-secret\\a.txt", "C:\\root"), false);
+    assert.equal(isPathInsideRoot("C:\\root\\..\\outside", "C:\\root"), false);
+  }
 
   if (symlinkCreated) {
     assert.equal(isPathInsideRoot(path.join(symlinkTargetDir, "secret.png"), genDir), false);
     const vanishedDir = path.join(tmpRoot, "vanished-outside");
     fs.mkdirSync(vanishedDir, { recursive: true });
     const danglingLink = path.join(genDir, "dangling-escape");
-    fs.symlinkSync(vanishedDir, danglingLink, "junction");
+    fs.symlinkSync(vanishedDir, danglingLink, dirLinkType);
     fs.rmSync(vanishedDir, { recursive: true, force: true });
     assert.equal(isPathInsideRoot(danglingLink, genDir), false);
     assert.equal(isPathInsideRoot(path.join(danglingLink, "out.txt"), genDir), false);
